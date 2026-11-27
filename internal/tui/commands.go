@@ -31,6 +31,7 @@ const helpText = "**Commands**\n\n" +
 	"- Ctrl+O expand or collapse tool output\n" +
 	"- Esc interrupt a reply, clear the input, or decline a prompt\n" +
 	"- PgUp / PgDn scroll the conversation\n" +
+	"- Approval: ↑/↓ or PgUp/PgDn scroll, y approve, n/Esc deny\n" +
 	"- Ctrl+C cancel a reply and its queue, clear the input, or exit\n"
 
 func (m *Model) command(text string) tea.Cmd {

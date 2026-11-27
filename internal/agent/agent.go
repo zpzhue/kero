@@ -32,6 +32,8 @@ const (
 	EventAssistantDone
 	// EventToolStart announces a tool call before it runs.
 	EventToolStart
+	// EventToolOutput carries live command output.
+	EventToolOutput
 	// EventToolResult carries the textual result of a tool call.
 	EventToolResult
 	// EventNotice carries a status line such as a context-budget notice.
@@ -66,7 +68,7 @@ type Runner struct {
 }
 
 // Send appends a user message and runs the tool loop until the model stops
-// requesting tools. emit may be called from the calling goroutine only.
+// requesting tools. emit must also be safe for calls from the output goroutine.
 // confirm must be safe to call from this goroutine; a nil confirm denies
 // operations that require approval.
 func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confirm func(string) bool) error {
@@ -95,12 +97,12 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 				limits.Window = r.Window
 			}
 		}
-		prepared, stats, err := contextbudget.Prepare(request, tools.Definitions(), Budget(limits))
+		prepared, stats, err := prepareContext(request, tools.Definitions(), Budget(limits))
 		if err != nil {
 			return err
 		}
 		if stats.DroppedMessages > 0 {
-			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Omitted %d earlier messages from this request; kept the most recent conversation.", stats.DroppedMessages)})
+			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Omitted %d earlier messages; bounded excerpts may be included and are incomplete. Review earlier constraints and verification before continuing.", stats.DroppedMessages)})
 		}
 		emit(Event{Kind: EventRequestStart})
 
@@ -139,7 +141,9 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 			if ctx.Err() != nil {
 				result = "Cancelled before execution"
 			} else {
-				result = r.Workspace.Execute(ctx, r.Root, r.Permission, call, approve)
+				result = r.Workspace.ExecuteStreaming(ctx, r.Root, r.Permission, call, approve, func(text string) {
+					emit(Event{Kind: EventToolOutput, Text: text})
+				})
 			}
 			emit(Event{Kind: EventToolResult, Text: result, Duration: time.Since(execStart)})
 			toolMessage := provider.Message{Role: "tool", ToolCallID: call.ID, Content: result}

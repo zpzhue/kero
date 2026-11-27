@@ -70,16 +70,21 @@ type Workspace struct {
 // Execute runs a tool call using the current file contents for a standalone edit.
 // Use Workspace.Execute to require a prior read and detect changes across calls.
 func Execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool) string {
-	return (*Workspace)(nil).execute(ctx, root, mode, call, confirm)
+	return (*Workspace)(nil).execute(ctx, root, mode, call, confirm, nil)
 }
 
 // Execute runs a tool call with this session's file snapshots. Ask mode confirms
 // edits and commands, workspace mode confirms commands, and auto confirms neither.
 func (w *Workspace) Execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool) string {
-	return w.execute(ctx, root, mode, call, confirm)
+	return w.execute(ctx, root, mode, call, confirm, nil)
 }
 
-func (w *Workspace) execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool) string {
+// ExecuteStreaming delivers command output as it arrives, in addition to the bounded result.
+func (w *Workspace) ExecuteStreaming(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string)) string {
+	return w.execute(ctx, root, mode, call, confirm, output)
+}
+
+func (w *Workspace) execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string)) string {
 	if err := ctx.Err(); err != nil {
 		return "Error: " + err.Error()
 	}
@@ -112,7 +117,7 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		if mode != "auto" && (confirm == nil || !confirm("Run command in "+root+":\n"+args.Command)) {
 			return "Error: command denied"
 		}
-		return command(ctx, root, args.Command)
+		return command(ctx, root, args.Command, output)
 	}
 	if name != "list_files" && name != "read_file" && name != "search" && name != "edit_file" {
 		return "Error: unknown tool: " + name
@@ -457,7 +462,7 @@ func (w *Workspace) edit(ctx context.Context, fsroot *os.Root, root, path, reque
 	if creating {
 		oldLabel = "/dev/null"
 	}
-	preview := bounded("--- " + oldLabel + "\n+++ " + label + "\n" + diffLines(old, replacement))
+	preview := "--- " + oldLabel + "\n+++ " + label + "\n" + diffLines(old, replacement)
 	if mode == "ask" && (confirm == nil || !confirm("Apply edit?\n"+preview)) {
 		return "Error: edit denied"
 	}
@@ -484,7 +489,7 @@ func (w *Workspace) edit(ctx context.Context, fsroot *os.Root, root, path, reque
 	if err != nil {
 		return "Error: " + err.Error()
 	}
-	return "Edit applied.\n" + preview
+	return "Edit applied.\n" + bounded(preview)
 }
 
 func createFile(root *os.Root, rel string, data []byte) error {
@@ -594,10 +599,14 @@ func diffLines(old, replacement string) string {
 type cappedWriter struct {
 	buf       bytes.Buffer
 	truncated bool
+	output func(string)
 }
 
 func (w *cappedWriter) Write(p []byte) (int, error) {
 	n := len(p)
+	if w.output != nil {
+		w.output(string(p))
+	}
 	remaining := maxOutput - w.buf.Len()
 	if remaining > 0 {
 		if len(p) > remaining {
@@ -612,26 +621,64 @@ func (w *cappedWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func command(ctx context.Context, root, command string) string {
+func command(ctx context.Context, root, command string, onOutput func(string)) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return "Error: " + err.Error()
+	}
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd.exe", "/C", command)
+		cmd = exec.Command("cmd.exe", "/C", command)
 	} else {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", command)
+		cmd = exec.Command("/bin/sh", "-c", command)
 	}
 	cmd.Dir = root
 	var output cappedWriter
-	cmd.Stdout = &output
+	output.output = onOutput
+	cmd.Stdout, cmd.Stderr = &output, &output
 	cmd.WaitDelay = 2 * time.Second
-	cmd.Stderr = &output
-	err := cmd.Run()
+	process, err := prepareProcess(cmd)
+	if err != nil {
+		return "Error: " + err.Error()
+	}
+	defer process.close()
+	if err := ctx.Err(); err != nil {
+		return "Error: " + err.Error()
+	}
+	if err = cmd.Start(); err != nil {
+		return "Error: " + err.Error()
+	}
+	if err = process.started(cmd); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return "Error: " + err.Error()
+	}
+	done := make(chan struct{})
+	type cleanupResult struct {
+		cancelled bool
+		err error
+	}
+	killed := make(chan cleanupResult, 1)
+	go func() {
+		select {
+		case <-ctx.Done():
+			killed <- cleanupResult{cancelled: true, err: process.kill(cmd)}
+		case <-done:
+			killed <- cleanupResult{}
+		}
+	}()
+	err = cmd.Wait()
+	close(done)
+	cleanup := <-killed
 	result := output.buf.String()
 	if output.truncated {
 		result += "\n[output truncated]"
 	}
-	if ctx.Err() != nil {
+	if cleanup.cancelled {
+		if cleanup.err != nil {
+			return result + "\nError: " + ctx.Err().Error() + "; process tree cleanup failed: " + cleanup.err.Error()
+		}
 		return result + "\nError: " + ctx.Err().Error()
 	}
 	if err != nil {

@@ -304,7 +304,10 @@ func run() error {
 				if ev.Command != "" {
 					fmt.Printf("命令请求：\n%s\n", terminal.Safe(ev.Command))
 				}
+		case agent.EventToolOutput:
+				renderer.WriteToolOutput(ev.Text)
 			case agent.EventToolResult:
+				renderer.EndReply()
 				terminal.NewRenderer(os.Stdout).ToolResult(ev.Text)
 			case agent.EventNotice:
 				fmt.Printf("【上下文】%s\n", terminal.Safe(ev.Text))

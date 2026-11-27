@@ -38,6 +38,15 @@ func (r *Renderer) WriteReply(s string) {
 		r.write("助手\n")
 		r.started = true
 	}
+	r.writeStream(s)
+}
+
+// WriteToolOutput displays a command output fragment without an assistant heading.
+func (r *Renderer) WriteToolOutput(s string) {
+	r.writeStream(s)
+}
+
+func (r *Renderer) writeStream(s string) {
 
 	for r.pendingN != 0 && s != "" {
 		n := copy(r.pending[r.pendingN:], s)
