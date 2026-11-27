@@ -209,3 +209,12 @@ func TestLooksLikeDiffFindsEmbeddedPreview(t *testing.T) {
 		t.Fatal("plain output misdetected as a diff")
 	}
 }
+
+func TestToolViewNormalizesCRLFBeforeSplittingLines(t *testing.T) {
+	m := testModel(t)
+	m.entries = []entry{{kind: entryTool, tool: "run_command", text: "first\r\nsecond\r\nstandalone\rprogress"}}
+	view := m.View()
+	if strings.Contains(view, `first\r`) || strings.Contains(view, `second\r`) || !strings.Contains(view, `standalone\rprogress`) {
+		t.Fatalf("incorrect carriage return rendering: %q", view)
+	}
+}

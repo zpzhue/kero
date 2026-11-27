@@ -33,6 +33,12 @@ func Definitions() []provider.Tool {
 		return provider.Tool{Type: "function", Function: provider.ToolDefinition{Name: name, Description: description, Parameters: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}}}
 	}
 	str := func(description string) any { return map[string]any{"type": "string", "description": description} }
+	commandDescription := "Run a shell command with the workspace as its working directory. The result reports the shell's exit status; shell operators and pipelines determine which command's status is returned."
+	if runtime.GOOS == "windows" {
+		commandDescription += ` The shell is cmd.exe /C, not PowerShell or a POSIX shell. Use cmd syntax; for environment variables use set "NAME=value" so spaces before & do not become part of the value. Use && or explicit error checks when later commands depend on success; a pipeline or later command can hide an earlier failure.`
+	} else {
+		commandDescription += " The shell is /bin/sh -c; use POSIX shell syntax. Use && or explicit error checks when later commands depend on success; a pipeline or later command can hide an earlier failure."
+	}
 	return []provider.Tool{
 		definition("list_files", "List files and directories under a workspace path, recursively.", map[string]any{"path": str("Workspace-relative directory; defaults to the workspace root.")}),
 		definition("read_file", "Read a UTF-8 text file in the workspace, optionally selecting an inclusive line range.", map[string]any{
@@ -46,7 +52,7 @@ func Definitions() []provider.Tool {
 			"regexp": map[string]any{"type": "boolean", "description": "Treat query as a Go regular expression. Defaults to false."},
 		}, "query"),
 		definition("edit_file", "Replace one unique exact occurrence in a workspace file after reading it with read_file, or create a new file using empty old text.", map[string]any{"path": str("Workspace-relative file path."), "old": str("Exact existing text, or empty to create a new file."), "new": str("Replacement text.")}, "path", "old", "new"),
-		definition("run_command", "Run a shell command with the workspace as its working directory.", map[string]any{"command": str("Shell command to run.")}, "command"),
+		definition("run_command", commandDescription, map[string]any{"command": str("Shell command to run.")}, "command"),
 	}
 }
 
@@ -684,5 +690,5 @@ func command(ctx context.Context, root, command string, onOutput func(string)) s
 	if err != nil {
 		return result + "\nError: " + err.Error()
 	}
-	return result
+	return result + "\nExit code: 0"
 }
