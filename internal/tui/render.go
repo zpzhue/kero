@@ -236,6 +236,7 @@ func (m *Model) toolView(e *entry) string {
 }
 
 func previewToolText(s string, maxLines, maxRunes int) (string, int, bool) {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.TrimRight(s, "\n")
 	total := 0
 	if s != "" {

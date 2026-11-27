@@ -13,7 +13,13 @@ type processTree struct { job windows.Handle }
 func prepareProcess(cmd *exec.Cmd) (*processTree, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil { return nil, err }
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+	// cmd.exe parses /C itself; Go's standard argument quoting uses backslashes,
+	// which cmd.exe does not treat as quote escapes. /S removes only the outer
+	// wrapper, leaving the supplied command for cmd.exe to interpret verbatim.
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: windows.CREATE_SUSPENDED,
+		CmdLine: syscall.EscapeArg(cmd.Path) + ` /S /C "` + cmd.Args[2] + `"`,
+	}
 	return &processTree{job: job}, nil
 }
 

@@ -156,7 +156,7 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 			return ctx.Err()
 		}
 	}
-	return errors.New("tool call limit reached")
+	return errors.New("model request limit reached (32 requests in this turn); send another message to continue")
 }
 
 // Client builds a provider client for a configured profile, reading the API

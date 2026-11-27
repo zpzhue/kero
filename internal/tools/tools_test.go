@@ -6,6 +6,7 @@ import (
 	"kero/internal/provider"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -181,5 +182,25 @@ func writeFixture(t *testing.T, root, name, data string) {
 	}
 	if err := os.WriteFile(path, []byte(data), 0644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCommandReportsShellStatusAndPreservesEnvironmentValues(t *testing.T) {
+	root := t.TempDir()
+	success, failure := `X='value '; printf '<%s>\n' "$X"`, `printf failed; exit 7`
+	if runtime.GOOS == "windows" {
+		success, failure = `set "KERO_TEST_VALUE=value " & set KERO_TEST_VALUE`, `echo failed & exit /b 7`
+	}
+	got := command(context.Background(), root, success, nil)
+	want := "<value >"
+	if runtime.GOOS == "windows" {
+		want = "KERO_TEST_VALUE=value \r\n"
+	}
+	if !strings.Contains(got, want) || !strings.HasSuffix(got, "Exit code: 0") {
+		t.Fatalf("success result = %q", got)
+	}
+	got = command(context.Background(), root, failure, nil)
+	if !strings.Contains(got, "failed") || !strings.Contains(got, "Error: exit status 7") {
+		t.Fatalf("failure result = %q", got)
 	}
 }
