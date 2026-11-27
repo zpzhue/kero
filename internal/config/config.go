@@ -271,7 +271,7 @@ func configureProfile(in *bufio.Reader, p Profile, context bool) (Profile, error
 		return p, err
 	}
 	if context {
-		value, e := askConfig(in, "上下文 token 上限（0 表示未指定）", strconv.Itoa(p.ContextTokens), false, func(s string) string {
+		value, e := askConfig(in, "上下文 token 上限（0 表示自动发现，失败时使用 32768）", strconv.Itoa(p.ContextTokens), false, func(s string) string {
 			n, e := strconv.Atoi(s)
 			if e != nil || n < 0 {
 				return "请输入非负整数"

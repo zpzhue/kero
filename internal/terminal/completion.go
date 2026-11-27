@@ -7,6 +7,9 @@ type slashCompleter struct{ input *Input }
 
 var slashCommands = []string{"/exit", "/help", "/model", "/model auto", "/models", "/resume", "/sessions", "/status"}
 
+// Commands lists the interactive commands offered for completion.
+func Commands() []string { return append([]string(nil), slashCommands...) }
+
 func (c slashCompleter) Do(line []rune, pos int) ([][]rune, int) {
 	if c.input == nil || !c.input.completing || pos != len(line) || pos == 0 || line[0] != '/' {
 		return [][]rune{[]rune("\t")}, 0

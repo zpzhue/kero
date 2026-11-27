@@ -11,14 +11,16 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/chzyer/readline"
+	"kero/internal/agent"
 	"kero/internal/config"
-	"kero/internal/contextbudget"
-	"kero/internal/provider"
+	"kero/internal/modelinfo"
 	"kero/internal/session"
 	"kero/internal/terminal"
 	"kero/internal/tools"
+	"kero/internal/tui"
 )
 
 func main() {
@@ -79,6 +81,15 @@ func run() error {
 		return e
 	}
 	defer func() { _ = s.Close() }()
+	if terminal.Interactive() {
+		return tui.Run(tui.Options{
+			Config:     &c,
+			Session:    s,
+			Messages:   messages,
+			Root:       root,
+			Permission: c.Permission,
+		})
+	}
 	dir, e := os.UserConfigDir()
 	if e != nil {
 		return e
@@ -101,6 +112,7 @@ func run() error {
 	}
 	manualProfile := ""
 	var lastRequest, lastReason string
+	resolver := modelinfo.NewResolver(modelinfo.Options{})
 	workspace := new(tools.Workspace)
 	for {
 		text, err := input.Read()
@@ -159,7 +171,7 @@ func run() error {
 			}
 			profile, selectErr := c.SelectProfile(name)
 			if selectErr == nil {
-				_, selectErr = profileClient(profile)
+				_, selectErr = agent.Client(profile)
 			}
 			if selectErr != nil {
 				fmt.Fprintln(os.Stderr, "选择模型失败：", selectErr)
@@ -220,7 +232,7 @@ func run() error {
 			fmt.Fprintln(os.Stderr, routeErr)
 			continue
 		}
-		client, routeErr := profileClient(decision.Profile)
+		client, routeErr := agent.Client(decision.Profile)
 		if routeErr != nil {
 			fmt.Fprintln(os.Stderr, routeErr)
 			continue
@@ -229,18 +241,86 @@ func run() error {
 		if e = s.AppendEvent("model_selection", map[string]string{"profile": decision.Name, "model": decision.Profile.Model, "reason": decision.Reason}); e != nil {
 			return e
 		}
-		msg := provider.Message{Role: "user", Content: text}
-		if e = s.AppendMessage(msg); e != nil {
-			return e
-		}
-		messages = append(messages, msg)
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		messages, e = turn(ctx, input, s, &client, workspace, root, c.Permission, decision.Profile.ContextTokens, messages, func() {
-			lastRequest = decision.Name + " (" + decision.Profile.Model + ")"
-			lastReason = decision.Reason
-		})
+		target, canDiscover := agent.Target(decision.Profile)
+		if canDiscover && decision.Profile.ContextTokens <= 0 {
+			resolver.Prefetch(target)
+		}
+		firstRequest := true
+		runner := &agent.Runner{
+			Session:    s,
+			Workspace:  workspace,
+			Root:       root,
+			Permission: c.Permission,
+			Client:     client,
+			Profile:    decision.Name,
+			Window:     decision.Profile.ContextTokens,
+			Limits: func(ctx context.Context) modelinfo.Limits {
+				var limits modelinfo.Limits
+				if canDiscover {
+					if firstRequest {
+						limits = resolver.Resolve(ctx, target, decision.Profile.ContextTokens, 1500*time.Millisecond)
+					} else {
+						limits = resolver.Peek(target, decision.Profile.ContextTokens)
+					}
+				} else {
+					limits = modelinfo.Limits{Window: decision.Profile.ContextTokens}
+				}
+				firstRequest = false
+				if decision.Profile.ContextTokens > 0 {
+					limits.Window = decision.Profile.ContextTokens
+					limits.Source = "manual"
+				}
+				if limits.Window <= 0 {
+					limits.Window = modelinfo.DefaultWindow
+					limits.Source = "default"
+				}
+				fmt.Printf("上下文窗口  %d（%s）\n", limits.Window, terminal.Safe(limits.Source))
+				return limits
+			},
+			Messages:   messages,
+		}
+		renderer := terminal.NewRenderer(os.Stdout)
+		streamed := false
+		e = runner.Send(ctx, text, func(ev agent.Event) {
+			switch ev.Kind {
+			case agent.EventRequestStart:
+				lastRequest = decision.Name + " (" + decision.Profile.Model + ")"
+				lastReason = decision.Reason
+				if input.Interactive() {
+					fmt.Println("正在等待模型回复…  Ctrl+C 取消")
+				} else {
+					fmt.Println("正在等待模型回复…")
+				}
+				renderer.StartReply()
+				streamed = false
+			case agent.EventDelta:
+				renderer.WriteReply(ev.Text)
+				streamed = true
+			case agent.EventAssistantDone:
+				streamed = renderer.EndReply()
+			case agent.EventToolStart:
+				fmt.Printf("\n工具 %d/%d  %s\n", ev.Index, ev.Count, terminal.Safe(ev.Tool))
+				if ev.Command != "" {
+					fmt.Printf("命令请求：\n%s\n", terminal.Safe(ev.Command))
+				}
+			case agent.EventToolResult:
+				terminal.NewRenderer(os.Stdout).ToolResult(ev.Text)
+			case agent.EventNotice:
+				fmt.Printf("【上下文】%s\n", terminal.Safe(ev.Text))
+			case agent.EventCommands:
+				fmt.Println("\n本轮命令请求（是否执行及执行结果以上方工具结果为准）：")
+				for i, command := range ev.Commands {
+					fmt.Printf("%d. %s\n", i+1, terminal.Safe(command))
+				}
+			}
+		}, input.Confirm)
+		messages = runner.Messages
 		stop()
 		if e != nil {
+			if streamed {
+				fmt.Println("（回复已中断）")
+			}
 			if errors.Is(e, context.Canceled) {
 				fmt.Fprintln(os.Stderr, "本次回复已取消。")
 			} else {
@@ -249,90 +329,11 @@ func run() error {
 			if er := s.AppendEvent("error", map[string]string{"message": e.Error()}); er != nil {
 				return er
 			}
-		}
-	}
-}
-func turn(ctx context.Context, input *terminal.Input, s *session.Session, client *provider.Client, workspace *tools.Workspace, root, mode string, window int, messages []provider.Message, onRequest func()) ([]provider.Message, error) {
-	var trace commandTrace
-	defer trace.print(os.Stdout)
-	for range 32 {
-		request := append([]provider.Message{{Role: "system", Content: "You are Kero, a coding assistant. Inspect relevant files before changing them, use the available tools, and work in the current workspace. Report only actions and verification actually performed in this conversation, based on tool calls and their results. Never claim that a command, test, formatter, or check ran unless you ran it and observed its result. Distinguish requests denied or cancelled from executed commands, and state when verification was not performed."}}, messages...)
-		if window <= 0 {
-			window = 32768
-		}
-		definitions := tools.Definitions()
-		prepared, stats, budgetErr := contextbudget.Prepare(request, definitions, contextbudget.Limits{MaxWindow: window, ReserveOutput: window / 8})
-		if budgetErr != nil {
-			return messages, budgetErr
-		}
-		if stats.DroppedMessages > 0 {
-			fmt.Printf("【上下文】本次请求省略了 %d 条较早消息，保留最近的对话。\n", stats.DroppedMessages)
-		}
-		if input.Interactive() {
-			fmt.Println("正在等待模型回复…  Ctrl+C 取消")
-		} else {
-			fmt.Println("正在等待模型回复…")
-		}
-		if onRequest != nil {
-			onRequest()
-		}
-		renderer := terminal.NewRenderer(os.Stdout)
-		renderer.StartReply()
-		m, e := client.Chat(ctx, prepared, definitions, renderer.WriteReply)
-		streamed := renderer.EndReply()
-		if e != nil {
-			if streamed {
-				fmt.Println("（回复已中断）")
-			}
-			return messages, e
-		}
-		if e = s.AppendMessage(m); e != nil {
-			return messages, e
-		}
-		messages = append(messages, m)
-		if len(m.ToolCalls) == 0 {
-			if !streamed {
+		} else if len(messages) > 0 {
+			last := messages[len(messages)-1]
+			if last.Role == "assistant" && last.Content == "" && len(last.ToolCalls) == 0 {
 				fmt.Println("模型未返回文本。")
 			}
-			return messages, nil
-		}
-		for index, call := range m.ToolCalls {
-			if ctx.Err() != nil {
-				fmt.Printf("【工具】%s：执行前已取消。\n", call.Function.Name)
-				t := provider.Message{Role: "tool", ToolCallID: call.ID, Content: "Cancelled before execution"}
-				if e = s.AppendMessage(t); e != nil {
-					return messages, e
-				}
-				messages = append(messages, t)
-				continue
-			}
-			confirm := input.Confirm
-			fmt.Printf("\n工具 %d/%d  %s\n", index+1, len(m.ToolCalls), terminal.Safe(call.Function.Name))
-			if command := trace.record(call); command != "" {
-				fmt.Printf("命令请求：\n%s\n", terminal.Safe(command))
-			}
-			result := workspace.Execute(ctx, root, mode, call, confirm)
-			t := provider.Message{Role: "tool", ToolCallID: call.ID, Content: result}
-			if e = s.AppendMessage(t); e != nil {
-				return messages, e
-			}
-			messages = append(messages, t)
-			terminal.NewRenderer(os.Stdout).ToolResult(result)
-		}
-		if ctx.Err() != nil {
-			return messages, ctx.Err()
 		}
 	}
-	return messages, errors.New("tool call limit reached")
-}
-
-func profileClient(profile config.Profile) (provider.Client, error) {
-	c := provider.Client{BaseURL: profile.BaseURL, Model: profile.Model}
-	if profile.APIKeyEnv != "" {
-		c.APIKey = os.Getenv(profile.APIKeyEnv)
-		if c.APIKey == "" {
-			return c, fmt.Errorf("API key environment variable %q is not set; set it, or run 'kero config' and enter - to clear it for an unauthenticated endpoint", profile.APIKeyEnv)
-		}
-	}
-	return c, nil
 }
