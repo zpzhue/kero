@@ -44,3 +44,42 @@ func TestProgramStartsAndQuits(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the input parser and program loop, not just direct model updates.
+func TestProgramReceivesMouseWheelFromTerminal(t *testing.T) {
+	m := mouseHistory(t)
+	initial := m.scroll.YOffset
+	in, input := io.Pipe()
+	defer input.Close()
+	var out strings.Builder
+	received := make(chan struct{}, 1)
+	program := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(&out), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+		if _, ok := msg.(tea.MouseMsg); ok {
+			received <- struct{}{}
+		}
+		return msg
+	}))
+	done := make(chan error, 1)
+	go func() { _, err := program.Run(); done <- err }()
+	defer program.Quit()
+	if _, err := io.WriteString(input, "\x1b[<64;2;2M"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-received:
+	case <-time.After(3 * time.Second):
+		t.Fatal("terminal mouse sequence was not delivered")
+	}
+	program.Quit()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("program did not quit")
+	}
+	if m.scroll.YOffset >= initial || m.follow {
+		t.Fatal("terminal wheel sequence did not scroll history")
+	}
+}

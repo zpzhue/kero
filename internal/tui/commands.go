@@ -27,10 +27,11 @@ const helpText = "**Commands**\n\n" +
 	"- Enter send; while a reply runs, Enter queues the message\n" +
 	"- Alt+Enter or Ctrl+J insert a newline\n" +
 	"- Type / for a command menu (↑/↓ select, Tab/Enter fill, Esc close)\n" +
-		"- Tab complete a slash command\n" +
+	"- Tab complete a slash command\n" +
 	"- Ctrl+O expand or collapse tool output\n" +
 	"- Esc interrupt a reply, clear the input, or decline a prompt\n" +
 	"- PgUp / PgDn scroll the conversation\n" +
+	"- Ctrl+G enable or disable mouse scrolling (default off)\n" +
 	"- Approval: ↑/↓ or PgUp/PgDn scroll, y approve, n/Esc deny\n" +
 	"- Ctrl+C cancel a reply and its queue, clear the input, or exit\n"
 

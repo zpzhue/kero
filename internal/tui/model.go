@@ -560,13 +560,15 @@ func (m *Model) View() string {
 	if height < 1 {
 		height = 1
 	}
+	if m.scroll.Width != m.width || m.scroll.Height != height {
+		m.scroll.Width, m.scroll.Height = m.width, height
+		m.dirty = true
+	}
 
 	var body string
 	if len(m.entries) == 0 && !m.busy && m.confirm == nil && m.picker == nil {
 		body = m.welcomeView(height)
 	} else {
-		m.scroll.Width = m.width
-		m.scroll.Height = height
 		m.ensureRendered()
 		body = m.scroll.View()
 	}
@@ -672,6 +674,8 @@ func (m *Model) ensureRendered() {
 	m.scroll.SetContent(content)
 	if m.follow {
 		m.scroll.GotoBottom()
+	} else {
+		m.scroll.SetYOffset(m.scroll.YOffset)
 	}
 }
 
@@ -696,6 +700,8 @@ func (m *Model) footerView() string {
 	}
 	if m.mouseEnabled {
 		parts = append(parts, dimStyle.Render("mouse on (Ctrl+G off)"))
+	} else {
+		parts = append(parts, dimStyle.Render("mouse off (Ctrl+G on)"))
 	}
 	parts = append(parts, permissionChip(m.permission))
 	separator := dimStyle.Render(" | ")

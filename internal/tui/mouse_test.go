@@ -119,6 +119,7 @@ func TestMouseDoesNotInterceptPickerOrSlashMenu(t *testing.T) {
 	m.picker = nil
 	m.input.SetValue("/")
 	m.View()
+	before = m.scroll.YOffset
 	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonWheelUp, 1, m.scroll.Height))
 	if m.scroll.YOffset != before || m.input.Value() != "/" {
 		t.Fatal("mouse outside transcript affected slash input or transcript")
@@ -138,5 +139,22 @@ func TestMouseCaptureIsOptIn(t *testing.T) {
 	_, disable := m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
 	if m.mouseEnabled || m.dragging || disable == nil {
 		t.Fatal("Ctrl+G did not disable capture and cancel drag")
+	}
+}
+
+func TestTranscriptFollowsWhenComposerLayoutChanges(t *testing.T) {
+	m := mouseHistory(t)
+	if !m.scroll.AtBottom() {
+		t.Fatal("history did not start at bottom")
+	}
+	m.input.SetValue("/")
+	m.View()
+	if !m.scroll.AtBottom() {
+		t.Fatal("opening the slash menu moved the viewport away from the bottom")
+	}
+	m.input.SetValue("")
+	m.View()
+	if !m.scroll.AtBottom() || m.scroll.PastBottom() {
+		t.Fatal("closing the slash menu left the viewport beyond the bottom")
 	}
 }
