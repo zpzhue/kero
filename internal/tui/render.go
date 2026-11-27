@@ -1,0 +1,422 @@
+package tui
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"kero/internal/agent"
+	"kero/internal/provider"
+	"kero/internal/terminal"
+)
+
+var (
+	titleStyle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("230")).Background(lipgloss.Color("62")).Padding(0, 1)
+	textStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
+	dimStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	userStyle      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
+	assistantStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
+	toolStyle      = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
+	systemStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("244"))
+	accentStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("62")).Bold(true)
+	okStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+	failStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	diffAddStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	diffDelStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	diffHunkStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("45"))
+)
+
+// toolFailed reports whether a tool result represents an error.
+func toolFailed(result string) bool {
+	return result == "Cancelled before execution" ||
+		strings.HasPrefix(result, "Error:") ||
+		strings.Contains(result, "\nError:")
+}
+
+// historyEntries converts restored messages into renderable entries.
+func historyEntries(messages []provider.Message) []entry {
+	calls := make(map[string]provider.ToolCall)
+	var entries []entry
+	for _, message := range messages {
+		switch message.Role {
+		case "user", "assistant":
+			if message.Content != "" {
+				kind := entryUser
+				if message.Role == "assistant" {
+					kind = entryAssistant
+				}
+				entries = append(entries, entry{kind: kind, text: message.Content})
+			}
+			for _, call := range message.ToolCalls {
+				calls[call.ID] = call
+			}
+		case "tool":
+			call := calls[message.ToolCallID]
+			e := entry{kind: entryTool, text: message.Content, tool: call.Function.Name}
+			if call.Function.Name == "run_command" {
+				e.command = commandFromCall(call)
+			}
+			entries = append(entries, e)
+		}
+	}
+	return entries
+}
+
+func commandFromCall(call provider.ToolCall) string {
+	var args struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
+		return ""
+	}
+	return args.Command
+}
+
+func (m *Model) appendDelta(s string) {
+	if s == "" {
+		return
+	}
+	if len(m.entries) == 0 {
+		m.entries = append(m.entries, entry{kind: entryAssistant, streaming: true})
+	}
+	last := &m.entries[len(m.entries)-1]
+	if last.kind != entryAssistant || !last.streaming {
+		m.entries = append(m.entries, entry{kind: entryAssistant, streaming: true})
+		last = &m.entries[len(m.entries)-1]
+	}
+	last.text += s
+	m.touch()
+}
+
+func (m *Model) finishAssistant() {
+	if len(m.entries) == 0 {
+		return
+	}
+	last := &m.entries[len(m.entries)-1]
+	if last.kind == entryAssistant && last.streaming {
+		last.streaming = false
+		last.cacheKey = ""
+	}
+	m.touch()
+}
+
+func (m *Model) finishTool(ev agent.Event) {
+	failed := toolFailed(ev.Text)
+	for i := len(m.entries) - 1; i >= 0; i-- {
+		if m.entries[i].kind == entryTool && m.entries[i].running {
+			m.entries[i].text = ev.Text
+			m.entries[i].duration = ev.Duration
+			m.entries[i].failed = failed
+			m.entries[i].running = false
+			m.entries[i].cacheKey = ""
+			m.touch()
+			return
+		}
+	}
+	m.entries = append(m.entries, entry{kind: entryTool, text: ev.Text, duration: ev.Duration, failed: failed})
+	m.touch()
+}
+
+func (m *Model) content() string {
+	var b strings.Builder
+	for i := range m.entries {
+		if view := m.entryView(i); view != "" {
+			if b.Len() > 0 {
+				b.WriteString("\n\n")
+			}
+			b.WriteString(view)
+		}
+	}
+	return b.String()
+}
+
+func (m *Model) entryView(index int) string {
+	e := &m.entries[index]
+	key := fmt.Sprintf("%d\x00%d\x00%s\x00%s\x00%s\x00%t\x00%t\x00%t", e.kind, index, e.text, e.tool, e.command, e.running, e.streaming, m.expandTools)
+	if e.cacheWidth == m.width && e.cacheKey == key {
+		return e.cache
+	}
+
+	var view string
+	switch e.kind {
+	case entryUser:
+		view = userStyle.Render("› You") + "\n" + m.markdown(e.text)
+	case entryAssistant:
+		if strings.TrimSpace(e.text) == "" {
+			view = ""
+			break
+		}
+		view = assistantStyle.Render("● Assistant") + "\n" + m.markdown(e.text)
+	case entryTool:
+		view = m.toolView(e)
+	case entrySystem:
+		view = systemStyle.Render("· System") + "\n" + m.markdown(e.text)
+	}
+	view = strings.TrimRight(view, "\n")
+	e.cacheKey, e.cacheWidth, e.cache = key, m.width, view
+	return view
+}
+
+func (m *Model) toolView(e *entry) string {
+	glyph, glyphStyle, label := "●", toolStyle, "running"
+	switch {
+	case e.running:
+		label = "running"
+	case e.failed:
+		glyph, glyphStyle, label = "✗", failStyle, "failed"
+	default:
+		glyph, glyphStyle, label = "✓", okStyle, "done"
+	}
+	header := glyphStyle.Render(glyph) + " " + toolStyle.Render(terminal.Safe(e.tool))
+	if e.tool == "" {
+		header = glyphStyle.Render(glyph) + " " + toolStyle.Render("tool")
+	}
+	if e.command != "" {
+		command := strings.ReplaceAll(terminal.Safe(e.command), "\n", " ")
+		room := m.width - lipgloss.Width(header) - 8
+		if room > 12 {
+			header += dimStyle.Render("  ") + textStyle.Render(ansi.Truncate(command, room, "…"))
+		}
+	}
+	var meta []string
+	if e.toolCount > 0 {
+		meta = append(meta, fmt.Sprintf("%d/%d", e.toolIndex, e.toolCount))
+	}
+	if e.duration > 0 {
+		meta = append(meta, e.duration.Round(100*time.Millisecond).String())
+	}
+	if label != "done" {
+		meta = append(meta, label)
+	}
+	if len(meta) > 0 {
+		header += dimStyle.Render("  " + strings.Join(meta, " · "))
+	}
+	if e.running {
+		return header
+	}
+
+	diff := looksLikeDiff(e.text)
+	maxLines, maxRunes := 20, 2400
+	if m.expandTools {
+		maxLines, maxRunes = 400, 40000
+	}
+	body, total, truncated := previewToolText(e.text, maxLines, maxRunes)
+	if body == "" {
+		body = "(no output)"
+	}
+	var b strings.Builder
+	b.WriteString(header)
+	for i, line := range strings.Split(body, "\n") {
+		prefix := "    "
+		if i == 0 {
+			prefix = "  └ "
+		}
+		b.WriteString("\n")
+		b.WriteString(dimStyle.Render(prefix))
+		b.WriteString(styleToolLine(line, diff))
+	}
+	if truncated {
+		shown := strings.Count(body, "\n") + 1
+		more := total - shown
+		if more < 1 {
+			more = 1
+		}
+		hint := fmt.Sprintf("    … +%d lines · Ctrl+O to expand", more)
+		if m.expandTools {
+			hint = fmt.Sprintf("    … +%d lines · Ctrl+O to collapse", more)
+		}
+		b.WriteString("\n" + dimStyle.Render(hint))
+	}
+	return b.String()
+}
+
+func previewToolText(s string, maxLines, maxRunes int) (string, int, bool) {
+	s = strings.TrimRight(s, "\n")
+	total := 0
+	if s != "" {
+		total = strings.Count(s, "\n") + 1
+	}
+	if s == "" {
+		return "", 0, false
+	}
+	var out []string
+	runes := 0
+	for _, line := range strings.Split(s, "\n") {
+		if len(out) >= maxLines {
+			break
+		}
+		if runes+len([]rune(line)) > maxRunes {
+			line = string([]rune(line)[:max(0, maxRunes-runes)])
+			out = append(out, line)
+			break
+		}
+		out = append(out, line)
+		runes += len([]rune(line)) + 1
+	}
+	return strings.Join(out, "\n"), total, len(out) < total
+}
+
+func looksLikeDiff(s string) bool {
+	lines := strings.Split(strings.TrimLeft(s, "\n"), "\n")
+	for i := 0; i+1 < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "--- ") && strings.HasPrefix(lines[i+1], "+++ ") {
+			return true
+		}
+	}
+	return false
+}
+
+func styleToolLine(line string, diff bool) string {
+	safe := terminal.Safe(line)
+	if strings.HasPrefix(safe, "Error:") {
+		return failStyle.Render(safe)
+	}
+	if !diff {
+		return textStyle.Render(safe)
+	}
+	switch {
+	case strings.HasPrefix(safe, "+++") || strings.HasPrefix(safe, "---"):
+		return dimStyle.Render(safe)
+	case strings.HasPrefix(safe, "+"):
+		return diffAddStyle.Render(safe)
+	case strings.HasPrefix(safe, "-"):
+		return diffDelStyle.Render(safe)
+	case strings.HasPrefix(safe, "@@"):
+		return diffHunkStyle.Render(safe)
+	default:
+		return textStyle.Render(safe)
+	}
+}
+
+// markdown renders sanitized text through glamour, caching the renderer by width.
+func (m *Model) markdown(s string) string {
+	s = terminal.Safe(s)
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	width := min(120, max(20, m.width-6))
+	if m.md == nil || m.mdWidth != width {
+		renderer, err := glamour.NewTermRenderer(
+			glamour.WithStandardStyle("dark"),
+			glamour.WithWordWrap(width),
+		)
+		if err != nil {
+			return s
+		}
+		m.md, m.mdWidth = renderer, width
+	}
+	out, err := m.md.Render(stripHeadingMarkers(s))
+	if err != nil {
+		return s
+	}
+	return strings.Trim(out, "\n")
+}
+
+// confirmView renders the approval dialog for a pending tool operation.
+func (m *Model) confirmView() string {
+	width := max(24, m.width-6)
+	lines := strings.Split(terminal.Safe(m.confirm.prompt), "\n")
+	const limit = 12
+	truncated := false
+	if len(lines) > limit {
+		lines = lines[:limit]
+		truncated = true
+	}
+	for i := range lines {
+		lines[i] = ansi.Truncate(lines[i], width, "…")
+	}
+	if truncated {
+		lines = append(lines, "…")
+	}
+	body := strings.Join(lines, "\n")
+	body += "\n\n" + "y allow  ·  n/Esc deny"
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("214")).
+		Padding(0, 1).
+		Width(width)
+	return box.Render(body)
+}
+
+// welcomeView renders the empty-session screen, centered in the transcript area.
+func (m *Model) welcomeView(height int) string {
+	heading := titleStyle.Render("Kero") + "  " + dimStyle.Render("local coding assistant")
+	if height < 12 || m.width < 48 {
+		content := heading + "\n\n" + dimStyle.Render("/help shows commands.")
+		return fitLines(lipgloss.Place(m.width, height, lipgloss.Center, lipgloss.Center, content), height)
+	}
+	contentWidth := min(96, max(60, m.width/2), m.width-8)
+	lines := []string{
+		heading,
+		"",
+		welcomeField("Workspace", shortPath(m.root), contentWidth),
+		welcomeField("Session", shortID(m.sess.ID()), contentWidth),
+		welcomeField("Model", m.modelLabel(), contentWidth),
+		welcomeField("Permission", m.permission, contentWidth),
+		"",
+		dimStyle.Render("/help shows commands."),
+	}
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color("62")).
+		Padding(1, 2).
+		Width(contentWidth).
+		Render(strings.Join(lines, "\n"))
+	return fitLines(lipgloss.Place(m.width, height, lipgloss.Center, lipgloss.Center, box), height)
+}
+
+func welcomeField(label, value string, width int) string {
+	value = ansi.Truncate(terminal.Safe(value), width-16, "…")
+	return dimStyle.Render(fmt.Sprintf("%-14s", label)) + textStyle.Render(value)
+}
+
+func fitLines(s string, height int) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// stripHeadingMarkers removes leading # markers from ATX headings so glamour
+// does not print the literal "## " prefix, while leaving fenced code untouched.
+func stripHeadingMarkers(s string) string {
+	lines := strings.Split(s, "\n")
+	inFence := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			inFence = !inFence
+			continue
+		}
+		if inFence {
+			continue
+		}
+		rest := strings.TrimLeft(line, " ")
+		if len(line)-len(rest) > 3 || !strings.HasPrefix(rest, "#") {
+			continue
+		}
+		level := 0
+		for level < len(rest) && rest[level] == '#' {
+			level++
+		}
+		if level > 6 || level == len(rest) || rest[level] != ' ' {
+			continue
+		}
+		text := strings.TrimSpace(rest[level:])
+		text = strings.TrimRight(text, "# ")
+		if text == "" {
+			continue
+		}
+		lines[i] = strings.Repeat(" ", len(line)-len(rest)) + "**" + text + "**"
+	}
+	return strings.Join(lines, "\n")
+}

@@ -33,17 +33,23 @@ type sessionInfo struct {
 
 // Session owns an exclusive lock and an append-only event log until Close.
 type Session struct {
-	mu      sync.Mutex
-	id      string
-	file    *os.File
-	lock    net.Listener
-	pending []string
-	failed  error
-	closed  bool
+	mu       sync.Mutex
+	id       string
+	file     *os.File
+	lock     net.Listener
+	path     string
+	root     string
+	started  bool
+	buffered [][]byte
+	pending  []string
+	failed   error
+	closed   bool
 }
 
 // Open creates a session when id is empty, or resumes an existing session.
 // The root of a resumed session must be the same directory used to create it.
+// A new session is not written to disk until its first message is appended, so
+// an unused session leaves no file behind.
 func Open(id, root string) (*Session, []provider.Message, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -62,17 +68,28 @@ func Open(id, root string) (*Session, []provider.Message, error) {
 		return nil, nil, fmt.Errorf("create session directory: %w", err)
 	}
 	creating := id == ""
+	var path string
 	if creating {
-		var random [16]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			return nil, nil, fmt.Errorf("generate session ID: %w", err)
+		for attempt := 0; ; attempt++ {
+			var random [16]byte
+			if _, err := rand.Read(random[:]); err != nil {
+				return nil, nil, fmt.Errorf("generate session ID: %w", err)
+			}
+			id = hex.EncodeToString(random[:])
+			path = filepath.Join(dir, id+".jsonl")
+			if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			if attempt == 9 {
+				return nil, nil, errors.New("cannot allocate a unique session ID")
+			}
 		}
-		id = hex.EncodeToString(random[:])
-	} else if !validID(id) {
-		return nil, nil, errors.New("invalid session ID")
+	} else {
+		if !validID(id) {
+			return nil, nil, errors.New("invalid session ID")
+		}
+		path = filepath.Join(dir, id+".jsonl")
 	}
-
-	path := filepath.Join(dir, id+".jsonl")
 	// A loopback listener is an OS-managed lock: it is released even if the
 	// process exits unexpectedly, unlike a lock file left behind after a crash.
 	lockPath := path
@@ -85,31 +102,20 @@ func Open(id, root string) (*Session, []provider.Message, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("session is locked or its lock is unavailable: %w", err)
 	}
-	flags := os.O_RDWR
 	if creating {
-		flags |= os.O_CREATE | os.O_EXCL
+		return &Session{id: id, lock: lock, path: path, root: root}, nil, nil
 	}
-	file, err := os.OpenFile(path, flags, 0600)
+	file, err := os.OpenFile(path, os.O_RDWR, 0600)
 	if err != nil {
 		lock.Close()
 		return nil, nil, fmt.Errorf("open session: %w", err)
 	}
-	s := &Session{id: id, file: file, lock: lock}
+	s := &Session{id: id, file: file, lock: lock, path: path, root: root, started: true}
 	fail := func(err error) (*Session, []provider.Message, error) {
 		file.Close()
-		if creating {
-			os.Remove(path)
-		}
 		lock.Close()
 		return nil, nil, err
 	}
-	if creating {
-		if err := s.writeEvent("session", sessionInfo{Root: root}); err != nil {
-			return fail(err)
-		}
-		return s, nil, nil
-	}
-
 	messages, err := s.load(root)
 	if err != nil {
 		return fail(err)
@@ -219,6 +225,13 @@ func (s *Session) load(root string) ([]provider.Message, error) {
 // ID returns the session identifier.
 func (s *Session) ID() string { return s.id }
 
+// Started reports whether the session log has been created on disk.
+func (s *Session) Started() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.started
+}
+
 // AppendMessage records a message durably and maintains tool-call ordering.
 func (s *Session) AppendMessage(message provider.Message) error {
 	s.mu.Lock()
@@ -229,6 +242,9 @@ func (s *Session) AppendMessage(message provider.Message) error {
 func (s *Session) appendMessage(message provider.Message) error {
 	pending, err := nextPending(s.pending, message)
 	if err != nil {
+		return err
+	}
+	if err := s.start(); err != nil {
 		return err
 	}
 	if err := s.writeEvent("message", message); err != nil {
@@ -283,32 +299,93 @@ func nextPending(pending []string, message provider.Message) ([]string, error) {
 }
 
 // AppendEvent records application metadata without adding it to chat history.
+// Events for a session that has no messages yet are held in memory and written
+// together with the first message, or discarded if the session is unused.
 func (s *Session) AppendEvent(kind string, data any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if strings.TrimSpace(kind) == "" || kind == "session" || kind == "message" {
 		return errors.New("invalid or reserved session event kind")
 	}
+	if err := s.checkWritable(); err != nil {
+		return err
+	}
+	if !s.started {
+		line, err := encodeEvent(kind, data)
+		if err != nil {
+			return err
+		}
+		s.buffered = append(s.buffered, line)
+		return nil
+	}
 	return s.writeEvent(kind, data)
 }
 
-func (s *Session) writeEvent(kind string, data any) error {
+// start creates the session log on first use, writes its header, and flushes
+// events recorded before the first message.
+func (s *Session) start() error {
+	if s.started {
+		return nil
+	}
+	file, err := os.OpenFile(s.path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fmt.Errorf("open session: %w", err)
+	}
+	s.file = file
+	s.started = true
+	if err := s.writeEvent("session", sessionInfo{Root: s.root}); err != nil {
+		file.Close()
+		s.file = nil
+		s.started = false
+		s.failed = nil
+		_ = os.Remove(s.path)
+		return err
+	}
+	for _, line := range s.buffered {
+		if err := s.writeLine(line); err != nil {
+			return err
+		}
+	}
+	s.buffered = nil
+	return nil
+}
+
+func (s *Session) checkWritable() error {
 	if s.closed {
 		return errors.New("session is closed")
 	}
 	if s.failed != nil {
 		return fmt.Errorf("session write previously failed: %w", s.failed)
 	}
+	return nil
+}
+
+func encodeEvent(kind string, data any) ([]byte, error) {
 	payload, err := json.Marshal(data)
 	if err != nil {
-		return fmt.Errorf("encode session event data: %w", err)
+		return nil, fmt.Errorf("encode session event data: %w", err)
 	}
 	line, err := json.Marshal(event{Version: eventVersion, Kind: kind, Data: payload})
 	if err != nil {
-		return fmt.Errorf("encode session event: %w", err)
+		return nil, fmt.Errorf("encode session event: %w", err)
 	}
-	line = append(line, '\n')
-	if _, err = s.file.Write(line); err == nil {
+	return append(line, '\n'), nil
+}
+
+func (s *Session) writeEvent(kind string, data any) error {
+	if err := s.checkWritable(); err != nil {
+		return err
+	}
+	line, err := encodeEvent(kind, data)
+	if err != nil {
+		return err
+	}
+	return s.writeLine(line)
+}
+
+func (s *Session) writeLine(line []byte) error {
+	_, err := s.file.Write(line)
+	if err == nil {
 		err = s.file.Sync()
 	}
 	if err != nil {
@@ -326,5 +403,9 @@ func (s *Session) Close() error {
 		return nil
 	}
 	s.closed = true
-	return errors.Join(s.file.Close(), s.lock.Close())
+	errs := []error{s.lock.Close()}
+	if s.file != nil {
+		errs = append(errs, s.file.Close())
+	}
+	return errors.Join(errs...)
 }

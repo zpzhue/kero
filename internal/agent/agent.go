@@ -1,0 +1,211 @@
+// Package agent runs a conversation turn: it streams an assistant reply,
+// executes requested tools, and records messages in the session log.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"kero/internal/config"
+	"kero/internal/contextbudget"
+	"kero/internal/modelinfo"
+	"kero/internal/provider"
+	"kero/internal/session"
+	"kero/internal/tools"
+)
+
+const systemPrompt = "You are Kero, a coding assistant. Inspect relevant files before changing them, use the available tools, and work in the current workspace. Report only actions and verification actually performed in this conversation, based on tool calls and their results. Never claim that a command, test, formatter, or check ran unless you ran it and observed its result. Distinguish requests denied or cancelled from executed commands, and state when verification was not performed."
+
+// EventKind identifies a runner event delivered to the presentation layer.
+type EventKind int
+
+const (
+	// EventRequestStart announces that a model request is about to start.
+	EventRequestStart EventKind = iota
+	// EventDelta carries streamed assistant text.
+	EventDelta
+	// EventAssistantDone marks the end of streamed text for one reply.
+	EventAssistantDone
+	// EventToolStart announces a tool call before it runs.
+	EventToolStart
+	// EventToolResult carries the textual result of a tool call.
+	EventToolResult
+	// EventNotice carries a status line such as a context-budget notice.
+	EventNotice
+	// EventCommands summarizes commands requested during the turn.
+	EventCommands
+)
+
+// Event is a presentation event. Only the fields relevant to Kind are set.
+type Event struct {
+	Kind     EventKind
+	Text     string
+	Tool     string
+	Command  string
+	Index    int
+	Count    int
+	Duration time.Duration
+	Commands []string
+}
+
+// Runner owns the mutable state of one open session.
+type Runner struct {
+	Session    *session.Session
+	Workspace  *tools.Workspace
+	Root       string
+	Permission string
+	Client     provider.Client
+	Profile    string
+	Window     int
+	Limits     func(context.Context) modelinfo.Limits
+	Messages   []provider.Message
+}
+
+// Send appends a user message and runs the tool loop until the model stops
+// requesting tools. emit may be called from the calling goroutine only.
+// confirm must be safe to call from this goroutine; a nil confirm denies
+// operations that require approval.
+func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confirm func(string) bool) error {
+	if emit == nil {
+		emit = func(Event) {}
+	}
+	var requests []string
+	defer func() {
+		if len(requests) > 0 {
+			emit(Event{Kind: EventCommands, Commands: requests})
+		}
+	}()
+
+	message := provider.Message{Role: "user", Content: text}
+	if err := r.Session.AppendMessage(message); err != nil {
+		return err
+	}
+	r.Messages = append(r.Messages, message)
+
+	for range 32 {
+		request := append([]provider.Message{{Role: "system", Content: systemPrompt}}, r.Messages...)
+		limits := modelinfo.Limits{Window: r.Window}
+		if r.Limits != nil {
+			limits = r.Limits(ctx)
+			if r.Window > 0 {
+				limits.Window = r.Window
+			}
+		}
+		prepared, stats, err := contextbudget.Prepare(request, tools.Definitions(), Budget(limits))
+		if err != nil {
+			return err
+		}
+		if stats.DroppedMessages > 0 {
+			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Omitted %d earlier messages from this request; kept the most recent conversation.", stats.DroppedMessages)})
+		}
+		emit(Event{Kind: EventRequestStart})
+
+		reply, err := r.Client.Chat(ctx, prepared, tools.Definitions(), func(delta string) {
+			emit(Event{Kind: EventDelta, Text: delta})
+		})
+		if err != nil {
+			return err
+		}
+		emit(Event{Kind: EventAssistantDone})
+		if err := r.Session.AppendMessage(reply); err != nil {
+			return err
+		}
+		r.Messages = append(r.Messages, reply)
+		if len(reply.ToolCalls) == 0 {
+			return nil
+		}
+		for index, call := range reply.ToolCalls {
+			start := Event{Kind: EventToolStart, Tool: call.Function.Name, Index: index + 1, Count: len(reply.ToolCalls)}
+			start.Command = commandOf(call)
+			if start.Command != "" {
+				requests = append(requests, start.Command)
+			}
+			emit(start)
+
+			var result string
+			execStart := time.Now()
+			approve := func(prompt string) bool {
+				ok := false
+				if confirm != nil {
+					ok = confirm(prompt)
+				}
+				execStart = time.Now()
+				return ok
+			}
+			if ctx.Err() != nil {
+				result = "Cancelled before execution"
+			} else {
+				result = r.Workspace.Execute(ctx, r.Root, r.Permission, call, approve)
+			}
+			emit(Event{Kind: EventToolResult, Text: result, Duration: time.Since(execStart)})
+			toolMessage := provider.Message{Role: "tool", ToolCallID: call.ID, Content: result}
+			if err := r.Session.AppendMessage(toolMessage); err != nil {
+				return err
+			}
+			r.Messages = append(r.Messages, toolMessage)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return errors.New("tool call limit reached")
+}
+
+// Client builds a provider client for a configured profile, reading the API
+// key from its environment variable when one is configured.
+func Client(profile config.Profile) (provider.Client, error) {
+	c := provider.Client{BaseURL: profile.BaseURL, Model: profile.Model}
+	if profile.APIKeyEnv != "" {
+		c.APIKey = os.Getenv(profile.APIKeyEnv)
+		if c.APIKey == "" {
+			return c, fmt.Errorf("API key environment variable %q is not set; set it, or run 'kero config' and enter - to clear it for an unauthenticated endpoint", profile.APIKeyEnv)
+		}
+	}
+	return c, nil
+}
+
+// Budget converts discovered model limits to the request preparation budget.
+func Budget(limits modelinfo.Limits) contextbudget.Limits {
+	window := limits.Window
+	if window <= 0 {
+		window = modelinfo.DefaultWindow
+	}
+	reserve := window / 8
+	if limits.MaxOutput > 0 && limits.MaxOutput < reserve {
+		reserve = limits.MaxOutput
+	}
+	if limits.MaxInput > 0 && limits.MaxInput < window-reserve {
+		reserve = window - limits.MaxInput
+	}
+	return contextbudget.Limits{MaxWindow: window, ReserveOutput: reserve}
+}
+
+// Target builds a discovery target without exposing its credentials in output.
+func Target(profile config.Profile) (modelinfo.Target, bool) {
+	target := modelinfo.Target{BaseURL: profile.BaseURL, Model: profile.Model, KeyEnv: profile.APIKeyEnv}
+	if profile.APIKeyEnv != "" {
+		target.APIKey = os.Getenv(profile.APIKeyEnv)
+		if target.APIKey == "" {
+			return modelinfo.Target{}, false
+		}
+	}
+	return target, true
+}
+
+// commandOf extracts the shell command from a run_command call, if any.
+func commandOf(call provider.ToolCall) string {
+	if call.Function.Name != "run_command" {
+		return ""
+	}
+	var args struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal([]byte(call.Function.Arguments), &args) != nil {
+		return ""
+	}
+	return args.Command
+}
