@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,21 +40,35 @@ func TestLiveCodingLoop(t *testing.T) {
 	defer cancel()
 	err = runner.Send(ctx, "Run go test ./... first and observe the failure. Locate and fix both source files so Total adds and Label returns the total. Run go test ./... again. Report the actual tests and their results.", nil, nil)
 	if err != nil { t.Fatal(err) }
-	var failed, passed, edited bool
+	failedAt, lastEditAt := -1, -1
+	passed := false
+	edited := map[string]bool{}
 	for i, msg := range runner.Messages {
 		if msg.Role != "assistant" { continue }
 		for _, call := range msg.ToolCalls {
-			if call.Function.Name == "edit_file" { edited = true }
-			if call.Function.Name != "run_command" || !strings.Contains(call.Function.Arguments, "go test") { continue }
-			for _, result := range runner.Messages[i+1:] {
-				if result.Role == "tool" && result.ToolCallID == call.ID {
-					if strings.Contains(result.Content, "Error:") { failed = true } else if failed && edited { passed = true }
+			var result string
+			for _, candidate := range runner.Messages[i+1:] {
+				if candidate.Role == "tool" && candidate.ToolCallID == call.ID {
+					result = candidate.Content
 					break
 				}
 			}
+			if call.Function.Name == "edit_file" && strings.HasPrefix(result, "Edit applied.") {
+				if failedAt < 0 || i <= failedAt { t.Fatal("model edited before observing the initial test failure") }
+				var args struct { Path string `json:"path"` }
+				if err := json.Unmarshal([]byte(call.Function.Arguments), &args); err != nil { t.Fatal(err) }
+				edited[filepath.Base(args.Path)] = true
+				lastEditAt = i
+			}
+			if call.Function.Name != "run_command" || !strings.Contains(call.Function.Arguments, "go test") { continue }
+			if strings.Contains(result, "Error:") && failedAt < 0 && len(edited) == 0 {
+				failedAt = i
+			} else if failedAt >= 0 && i > lastEditAt && edited["calc.go"] && edited["label.go"] && !strings.Contains(result, "Error:") && result != "" {
+				passed = true
+			}
 		}
 	}
-	if !failed || !passed { t.Fatalf("model did not demonstrate failing then passing tests after edits: failed=%v passed=%v", failed, passed) }
+	if failedAt < 0 || !passed { t.Fatalf("model did not demonstrate failing tests, edits in both files, then passing tests: failed=%v edited=%v passed=%v", failedAt >= 0, edited, passed) }
 	last := runner.Messages[len(runner.Messages)-1]
 	if last.Role != "assistant" || !strings.Contains(strings.ToLower(last.Content), "test") { t.Fatal("model did not report verification") }
 	cmd := exec.CommandContext(ctx, "go", "test", "./...")
