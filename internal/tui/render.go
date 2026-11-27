@@ -196,7 +196,7 @@ func (m *Model) toolView(e *entry) string {
 	if len(meta) > 0 {
 		header += dimStyle.Render("  " + strings.Join(meta, " · "))
 	}
-	if e.running {
+	if e.running && e.text == "" {
 		return header
 	}
 
@@ -319,28 +319,19 @@ func (m *Model) markdown(s string) string {
 
 // confirmView renders the approval dialog for a pending tool operation.
 func (m *Model) confirmView() string {
-	width := max(24, m.width-6)
-	lines := strings.Split(terminal.Safe(m.confirm.prompt), "\n")
-	const limit = 12
-	truncated := false
-	if len(lines) > limit {
-		lines = lines[:limit]
-		truncated = true
-	}
-	for i := range lines {
-		lines[i] = ansi.Truncate(lines[i], width, "…")
-	}
-	if truncated {
-		lines = append(lines, "…")
-	}
-	body := strings.Join(lines, "\n")
-	body += "\n\n" + "y allow  ·  n/Esc deny"
-	box := lipgloss.NewStyle().
+	width := max(1, m.width-6)
+	lines := strings.Split(ansi.Hardwrap(terminal.Safe(m.confirm.prompt), width, true), "\n")
+	height := max(1, m.height-10)
+	offset := min(m.confirm.offset, max(0, len(lines)-height))
+	m.confirm.offset = offset
+	body := strings.Join(lines[offset:min(len(lines), offset+height)], "\n")
+	body += fmt.Sprintf("\n%d-%d/%d  ↑/↓ PgUp/PgDn scroll\ny allow  ·  n/Esc deny", offset+1, min(len(lines), offset+height), len(lines))
+	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("214")).
 		Padding(0, 1).
-		Width(width)
-	return box.Render(body)
+		Width(width).
+		Render(body)
 }
 
 // welcomeView renders the empty-session screen, centered in the transcript area.

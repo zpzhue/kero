@@ -41,6 +41,8 @@ type assistantDoneMsg struct{}
 
 type toolStartMsg agent.Event
 
+type toolOutputMsg string
+
 type toolResultMsg agent.Event
 
 type noticeMsg string

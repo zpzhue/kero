@@ -88,7 +88,7 @@ func Prepare(messages []provider.Message, tools []provider.Tool, limits Limits) 
 		}
 		if turnTokens > stats.InputTokenBudget-stats.EstimatedInputTokens {
 			if firstKept == len(messages) {
-				return nil, Stats{}, fmt.Errorf("latest turn requires an estimated %d input tokens with system messages and tool definitions, exceeding the budget of %d", turnTokens+stats.EstimatedInputTokens, stats.InputTokenBudget)
+				return nil, Stats{}, fmt.Errorf("latest turn requires an estimated %d input tokens with system messages and tool definitions, exceeding the budget of %d; send a short new message to continue without that turn, start a new session, or select a model with a larger context window; repeat any constraints and verification results needed because omitted history is not sent", turnTokens+stats.EstimatedInputTokens, stats.InputTokenBudget)
 			}
 			break
 		}

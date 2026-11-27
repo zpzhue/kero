@@ -85,6 +85,7 @@ type Model struct {
 type confirmRequest struct {
 	prompt string
 	reply  chan bool
+	offset int
 }
 
 // New builds the conversation model.
@@ -231,6 +232,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.addSystem(string(msg))
 		return m, nil
 
+	case toolOutputMsg:
+		for i := len(m.entries)-1; i >= 0; i-- {
+			if m.entries[i].kind == entryTool && m.entries[i].running {
+				if remaining := 64*1024 - len(m.entries[i].text); remaining > 0 {
+					chunk := string(msg)
+					m.entries[i].text += chunk[:min(len(chunk), remaining)]
+				}
+				m.entries[i].cacheKey = ""
+				m.touch()
+				break
+			}
+		}
+		return m, nil
+
 	case commandsMsg:
 		m.addCommands([]string(msg))
 		return m, nil
@@ -269,6 +284,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.answerConfirm(true)
 		case "n", "N", "esc", "ctrl+c":
 			m.answerConfirm(false)
+		case "up", "k":
+			m.confirm.offset = max(0, m.confirm.offset-1)
+		case "down", "j":
+			m.confirm.offset++
+		case "pgup":
+			m.confirm.offset = max(0, m.confirm.offset-max(1, m.height-10))
+		case "pgdown":
+			m.confirm.offset += max(1, m.height-10)
 		}
 		return m, nil
 	}
@@ -426,6 +449,8 @@ func (m *Model) submit(text string) tea.Cmd {
 			m.send(toolStartMsg(ev))
 		case agent.EventToolResult:
 			m.send(toolResultMsg(ev))
+		case agent.EventToolOutput:
+			m.send(toolOutputMsg(ev.Text))
 		case agent.EventNotice:
 			m.send(noticeMsg(ev.Text))
 		case agent.EventCommands:
