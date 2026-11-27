@@ -4,8 +4,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -19,6 +19,9 @@ import (
 )
 
 const systemPrompt = "You are Kero, a coding assistant. Inspect relevant files before changing them, use the available tools, and work in the current workspace. Report only actions and verification actually performed in this conversation, based on tool calls and their results. Never claim that a command, test, formatter, or check ran unless you ran it and observed its result. Distinguish requests denied or cancelled from executed commands, and state when verification was not performed."
+
+const maxTurnRequests = 256
+const maxRepeatedToolRounds = 4
 
 // EventKind identifies a runner event delivered to the presentation layer.
 type EventKind int
@@ -88,7 +91,15 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 	}
 	r.Messages = append(r.Messages, message)
 
-	for range 32 {
+	var previous [sha256.Size]byte
+	repeated := 0
+	for requestNumber := 1; requestNumber <= maxTurnRequests; requestNumber++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if requestNumber > 1 && (requestNumber-1)%32 == 0 {
+			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Long task: %d model requests completed; continuing. Cancel to stop.", requestNumber-1)})
+		}
 		request := append([]provider.Message{{Role: "system", Content: systemPrompt}}, r.Messages...)
 		limits := modelinfo.Limits{Window: r.Window}
 		if r.Limits != nil {
@@ -120,6 +131,7 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 		if len(reply.ToolCalls) == 0 {
 			return nil
 		}
+		fingerprint := sha256.New()
 		for index, call := range reply.ToolCalls {
 			start := Event{Kind: EventToolStart, Tool: call.Function.Name, Index: index + 1, Count: len(reply.ToolCalls)}
 			start.Command = commandOf(call)
@@ -151,12 +163,24 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 				return err
 			}
 			r.Messages = append(r.Messages, toolMessage)
+			// Length framing prevents different call/result sequences from colliding.
+			fmt.Fprintf(fingerprint, "%d:%s%d:%s%d:%s", len(call.Function.Name), call.Function.Name, len(call.Function.Arguments), call.Function.Arguments, len(result), result)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		var current [sha256.Size]byte
+		copy(current[:], fingerprint.Sum(nil))
+		if current == previous {
+			repeated++
+		} else {
+			previous, repeated = current, 1
+		}
+		if repeated >= maxRepeatedToolRounds {
+			return fmt.Errorf("stopped after %d identical consecutive tool rounds with identical results; review the tool output and send a message to continue", repeated)
+		}
 	}
-	return errors.New("model request limit reached (32 requests in this turn); send another message to continue")
+	return fmt.Errorf("stopped after %d model requests in one turn; review progress and send a message to continue", maxTurnRequests)
 }
 
 // Client builds a provider client for a configured profile, reading the API
