@@ -26,7 +26,8 @@ const helpText = "**Commands**\n\n" +
 	"**Keys**\n\n" +
 	"- Enter send; while a reply runs, Enter queues the message\n" +
 	"- Alt+Enter or Ctrl+J insert a newline\n" +
-	"- Tab complete a slash command\n" +
+	"- Type / for a command menu (↑/↓ select, Tab/Enter fill, Esc close)\n" +
+		"- Tab complete a slash command\n" +
 	"- Ctrl+O expand or collapse tool output\n" +
 	"- Esc interrupt a reply, clear the input, or decline a prompt\n" +
 	"- PgUp / PgDn scroll the conversation\n" +

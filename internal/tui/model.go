@@ -79,6 +79,7 @@ type Model struct {
 	cancel      context.CancelFunc
 	confirm     *confirmRequest
 	picker      *sessionPicker
+	slash       slashMenu
 }
 
 type confirmRequest struct {
@@ -273,6 +274,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.picker != nil {
 		return m.handlePickerKey(msg)
+	}
+	if m.handleSlashKey(msg) {
+		return m, nil
 	}
 
 	switch msg.String() {
@@ -486,6 +490,13 @@ func (m *Model) View() string {
 	if overlay != "" {
 		used += lipgloss.Height(overlay)
 	}
+	menu := ""
+	if overlay == "" {
+		menu = m.slashMenuView(m.height - used - 1)
+		if menu != "" {
+			used += lipgloss.Height(menu)
+		}
+	}
 	height := m.height - used
 	if height < 1 {
 		height = 1
@@ -508,6 +519,9 @@ func (m *Model) View() string {
 	if overlay != "" {
 		parts = append(parts, overlay)
 	}
+	if menu != "" {
+		parts = append(parts, menu)
+	}
 	parts = append(parts, input, footer)
 	return strings.Join(parts, "\n")
 }
@@ -516,6 +530,7 @@ func (m *Model) layout() {
 	if m.width <= 0 {
 		return
 	}
+	m.slashSync()
 	m.input.SetWidth(max(10, m.width-4))
 	lines := 0
 	probe := textarea.New()
