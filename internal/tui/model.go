@@ -62,15 +62,19 @@ type Model struct {
 	spin   spinner.Model
 	send   func(tea.Msg)
 
-	entries []entry
-	md      *glamour.TermRenderer
-	mdWidth int
-	dirty   bool
-	follow  bool
-	lastAt  time.Time
-	ticks   bool
-	contextBytes int
-	git          gitStatus
+	entries        []entry
+	md             *glamour.TermRenderer
+	mdWidth        int
+	dirty          bool
+	follow         bool
+	lastAt         time.Time
+	ticks          bool
+	mouseEnabled   bool
+	dragging       bool
+	dragDirection  int
+	dragGeneration uint64
+	contextBytes   int
+	git            gitStatus
 
 	busy        bool
 	expandTools bool
@@ -146,7 +150,7 @@ func New(opts Options) *Model {
 // Run starts the full-screen UI and blocks until the user exits.
 func Run(opts Options) error {
 	m := New(opts)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus())
 	m.send = p.Send
 	_, runErr := p.Run()
 	close(m.done)
@@ -183,6 +187,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, readGitStatus(m.root)
 
 	case tea.WindowSizeMsg:
+		m.stopDrag()
 		m.width, m.height = msg.Width, msg.Height
 		m.md, m.mdWidth = nil, 0
 		m.invalidate()
@@ -201,6 +206,24 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case renderTickMsg:
 		m.ticks = false
 		m.dirty = true
+		return m, nil
+
+	case tea.MouseMsg:
+		return m, m.handleMouse(msg)
+
+	case dragScrollTickMsg:
+		if msg.generation != m.dragGeneration || !m.dragging || m.dragDirection == 0 {
+			return m, nil
+		}
+		if m.confirm != nil || m.picker != nil {
+			m.stopDrag()
+			return m, nil
+		}
+		m.scrollBy(m.dragDirection)
+		return m, m.dragTick()
+
+	case tea.BlurMsg:
+		m.stopDrag()
 		return m, nil
 
 	case tea.KeyMsg:
@@ -233,7 +256,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case toolOutputMsg:
-		for i := len(m.entries)-1; i >= 0; i-- {
+		for i := len(m.entries) - 1; i >= 0; i-- {
 			if m.entries[i].kind == entryTool && m.entries[i].running {
 				if remaining := 64*1024 - len(m.entries[i].text); remaining > 0 {
 					chunk := string(msg)
@@ -251,6 +274,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case confirmRequestMsg:
+		m.stopDrag()
 		m.confirm = &confirmRequest{prompt: msg.prompt, reply: msg.reply}
 		m.layout()
 		return m, nil
@@ -278,6 +302,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyEsc || msg.Type == tea.KeyCtrlC {
+		m.stopDrag()
+	}
 	if m.confirm != nil {
 		switch msg.String() {
 		case "y", "Y":
@@ -303,6 +330,13 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
+	case "ctrl+g":
+		m.mouseEnabled = !m.mouseEnabled
+		m.stopDrag()
+		if m.mouseEnabled {
+			return m, tea.EnableMouseCellMotion
+		}
+		return m, tea.DisableMouse
 	case "esc":
 		if m.busy {
 			m.cancelTurn()
@@ -589,7 +623,6 @@ func (m *Model) complete() {
 
 func (m *Model) addSystem(text string) {
 	m.entries = append(m.entries, entry{kind: entrySystem, text: text})
-	m.follow = true
 	m.touch()
 }
 
@@ -636,9 +669,8 @@ func (m *Model) ensureRendered() {
 		content = strings.Repeat("\n", max(0, padding-1)) + content + "\n"
 	}
 	content = " " + strings.ReplaceAll(content, "\n", "\n ")
-	atBottom := m.scroll.AtBottom()
 	m.scroll.SetContent(content)
-	if m.follow || atBottom {
+	if m.follow {
 		m.scroll.GotoBottom()
 	}
 }
@@ -661,6 +693,9 @@ func (m *Model) footerView() string {
 		userStyle.Render(terminal.Safe(model)),
 		accentStyle.Render(m.contextProgress()),
 		projectStatus,
+	}
+	if m.mouseEnabled {
+		parts = append(parts, dimStyle.Render("mouse on (Ctrl+G off)"))
 	}
 	parts = append(parts, permissionChip(m.permission))
 	separator := dimStyle.Render(" | ")
