@@ -6,7 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alecthomas/chroma/v2"
+	chromastyles "github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
@@ -30,6 +33,15 @@ var (
 	diffDelStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
 	diffHunkStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("45"))
 )
+
+func init() {
+	chromastyles.Register(chroma.MustNewStyle("kero-readable", chroma.StyleEntries{
+		chroma.Text: "#d0d0d0", chroma.Error: "#d0d0d0",
+		chroma.Comment: "#888888", chroma.Keyword: "#80bfff",
+		chroma.NameFunction: "#87d7af", chroma.LiteralString: "#d7af87",
+		chroma.LiteralNumber: "#afafff", chroma.Operator: "#d0d0d0",
+	}))
+}
 
 // toolFailed reports whether a tool result represents an error.
 func toolFailed(result string) bool {
@@ -300,10 +312,17 @@ func (m *Model) markdown(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return ""
 	}
-	width := min(120, max(20, m.width-6))
+	width := min(120, max(1, m.width-2))
 	if m.md == nil || m.mdWidth != width {
+		style := styles.DarkStyleConfig
+		inlineColor := "117"
+		style.Code.Color = &inlineColor
+		style.Code.BackgroundColor = nil
+		style.Code.Prefix, style.Code.Suffix = "", ""
+		style.CodeBlock.Chroma = nil
+		style.CodeBlock.Theme = "kero-readable"
 		renderer, err := glamour.NewTermRenderer(
-			glamour.WithStandardStyle("dark"),
+			glamour.WithStyles(style),
 			glamour.WithWordWrap(width),
 		)
 		if err != nil {
@@ -315,7 +334,7 @@ func (m *Model) markdown(s string) string {
 	if err != nil {
 		return s
 	}
-	return strings.Trim(out, "\n")
+	return ansi.Hardwrap(strings.Trim(out, "\n"), width, true)
 }
 
 // confirmView renders the approval dialog for a pending tool operation.
