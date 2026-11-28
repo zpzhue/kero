@@ -1,74 +1,194 @@
 # Kero
 
-Kero 是使用 Go 开发的本地编程助手，支持 OpenAI Chat Completions 兼容 API，可在 Windows、macOS 和 Linux 上运行。
+A local coding assistant written in Go. Connects to any OpenAI Chat Completions–compatible API and works in the terminal on Windows, macOS, and Linux.
 
-## 构建与运行
+## Install
 
-安装 Go 1.24 或更高版本后，运行 `go build -o kero ./cmd/kero`，然后在需要操作的工作区中启动 `kero`。首次启动时，程序会询问 API 基础地址、模型 ID、可选的 API 密钥环境变量名以及权限模式。密钥从环境变量读取，不会写入配置文件；无需认证的本地接口可以不配置密钥。
+Download a pre-built binary from the [Releases](https://github.com/zpzhue/kero/releases) page, or build from source:
 
-启动选项：`kero -r`（或 `--select`）在交互终端直接打开当前工作区的 TUI 会话列表，按上下键选择或输入搜索词，Enter 恢复、Esc 取消；`kero -c`（或 `--continue`）恢复当前工作区最近更新的可读会话，支持重定向输入；`kero --resume <id>` 或 `kero -s <id>` 恢复指定会话；`kero -v` 或 `--version` 显示版本，`kero -h` 或 `--help` 显示用法。恢复选项与版本选项互斥；`-r` 需要交互终端，取消选择会退出；没有可恢复会话、会话已被占用或属于其他工作区时会报错，不会改为创建新会话。最近会话按会话日志的修改时间排序，无法读取或不完整的日志不参与选择。
+```sh
+go build -o kero ./cmd/kero
+```
 
-`--help` 将短参数和长参数并列显示，并列出 `kero config [path]` 用法及互斥约束；兼容原有的单横线长参数（如 `-resume <id>` 和 `-version`）。
+Requires Go 1.24 or later.
 
-配置保存在操作系统用户配置目录下的 `kero/config.json`。运行 `kero config` 可通过菜单编辑或新增模型方案、选择默认方案和修改权限；选择“保存”才会写入，选择“取消”放弃更改。运行 `kero config path` 可以查看配置文件路径。模型 ID 和接口地址由 API 服务提供商提供；Magpie 本地网关可用于测试，但不是必需的。
+## Quick start
 
-运行 `kero config` 时，请填写**环境变量名**（例如 `OPENAI_API_KEY`），而不是 API 密钥本身。使用无需认证的本地网关时，可以留空；如需清除已配置的环境变量名，请在该提示处输入 `-`。
+Run `kero` in your project directory. On first launch Kero asks for an API base URL, model ID, an optional API key environment variable, and a permission mode. Settings are saved to your user config directory (`kero/config.json`) and loaded automatically on subsequent runs.
 
-可以在 `config.json` 中配置多个命名的服务和模型，例如：
+```sh
+kero              # start a new session in the current directory
+kero -c           # continue the most recent session
+kero -r           # pick a session from the interactive list
+kero -s <id>      # resume a specific session by ID
+kero -v           # print version
+```
+
+## Configuration
+
+Edit with `kero config` or open `kero config path` to see the file location.
+
+### Multiple profiles
 
 ```json
 {
   "permission": "ask",
   "default_profile": "general",
   "profiles": {
-    "general": {"base_url": "https://api.example.com/v1", "model": "model-id", "api_key_env": "KERO_API_KEY", "context_tokens": 32768},
-    "fast": {"base_url": "http://127.0.0.1:3425/v1", "model": "provider/model", "context_tokens": 32768},
-    "complex": {"base_url": "https://api.example.com/v1", "model": "strong-model", "api_key_env": "KERO_API_KEY", "context_tokens": 65536}
+    "general": {
+      "base_url": "https://api.example.com/v1",
+      "model": "model-id",
+      "api_key_env": "KERO_API_KEY",
+      "context_tokens": 32768
+    },
+    "fast": {
+      "base_url": "http://127.0.0.1:3425/v1",
+      "model": "provider/fast-model"
+    }
   },
-  "routing": {"enabled": true, "fast_profile": "fast", "complex_profile": "complex"}
+  "routing": {
+    "enabled": true,
+    "fast_profile": "fast",
+    "complex_profile": "general"
+  }
 }
 ```
 
-原有的单模型配置仍然受支持。API 密钥是可选的；如需认证，程序会从指定的环境变量读取密钥。自动路由默认关闭；启用后，程序根据保守的关键词规则选择快速或复杂任务配置，无法分类的任务使用默认配置。`/models` 列出模型配置，`/model <名称>` 为当前会话选择配置，`/model auto` 恢复配置中的自动或默认路由。路由决策会记录到会话日志中。
+The original single-model format still works. API keys are read from the named environment variable at runtime — never stored in the config file. Leave `api_key_env` empty for endpoints that do not require authentication.
 
-`context_tokens` 可手动设置模型的上下文窗口，优先于自动发现。未设置时，程序尝试从服务的 `/models` 按模型 ID 精确匹配窗口信息；无法获取时回退到 32,768 个 token。请求预算基于保守的字节数估算，并为输出预留空间；程序可能省略较早的完整对话轮次，不删除 JSONL 历史。空间允许时，会按来源附加用户消息、编辑或命令请求及结果、助手消息的有限原文摘录，界面显示实际发送的摘录及截断提示。工具请求不证明执行成功；旧测试结果可能不再适用，摘录也不能保证保留所有约束、文件或验证结果。估算值不能保证所有服务提供商都会接受该请求。
+`context_tokens` overrides the auto-detected context window. Without it, Kero queries `/models` on the configured endpoint and falls back to 32 768 tokens if the model is not found.
 
-## 交互
+Switch profiles mid-session with `/model <name>` or `/model auto` to restore routing.
 
-在交互终端中，Kero 启动全屏会话界面（TUI）：中间按 Markdown 渲染对话与工具结果，底部是带边框的输入框，输入框下方的状态行显示模型、上下文大小、项目名称、Git 改动行数和权限模式；非 Git 工作区不显示 Git 信息。启动时的欢迎卡居中显示工作区和会话。TUI、命令行提示和配置界面的程序文案使用英文；用户输入、模型和工具输出中的 Unicode 内容保持原样。
+### Permission modes
 
-Markdown 代码块保留语法高亮；无法识别的语法片段按普通文本颜色显示。表格按终端单元格宽度对齐，显示四边外框和行列分隔；空间不足以容纳所有列时，改为逐项显示，保留单元格内容。
+| Mode | File edits | Commands |
+|---|---|---|
+| `ask` | confirm each | confirm each |
+| `workspace` | allow within workspace | confirm each |
+| `auto` | allow within workspace | allow automatically |
 
-状态行的上下文进度条按会话历史的 UTF-8 字节数相对当前模型上下文窗口估算，数字显示估算已用量/窗口大小（k 为千，M 为百万）；它不包含系统提示和工具定义，也不是服务端返回的实际 token 用量。自动路由可能为下一次请求选择其他模型，超出预算时请求会省略较早的完整对话轮次。
+Commands are not sandboxed. In `auto` mode the model can run arbitrary shell commands; use it only when you trust the model and the workspace. File tools are restricted to the workspace root; commands are not.
 
-- Enter 发送；回复运行中按 Enter 会把消息加入队列（显示在输入框上方）。
-- Alt+Enter 或 Ctrl+J 换行；输入 `/` 自动显示命令菜单，上下键选择，Tab 或 Enter 填入命令，Esc 关闭菜单并保留输入。
-- Esc 中断当前回复、清空输入或拒绝权限确认；Ctrl+C 取消回复并清空队列，或清空输入。空闲且无草稿、队列或弹窗时，在两秒内连续按两次 Ctrl+D 退出；出现其他输入或超时需重新开始，运行中任务和草稿不会被该快捷键丢弃。第二次按键后短暂检查连续重复输入；终端通常不报告按键释放，不能完全区分长按重复和独立按键。
-- PgUp/PgDn 滚动对话；鼠标捕获默认开启，Ctrl+G 可关闭或重新开启。在对话区使用滚轮，按住左键从对话区拖到对话区上缘或下缘时持续滚动（每 80 毫秒最多 3 行），松开或移离边缘停止。浏览历史时暂停跟随新回复，滚回底部恢复跟随；Ctrl+O 展开或收起工具输出。
-- 工具调用默认显示状态、命令和简短结果预览；连续工具结果紧凑排列。Ctrl+O 展开完整命令和工具结果，再按一次收起。文件编辑以红绿 diff 显示，失败和拒绝会标记为 failed。模型会被提示将已知的独立读取或搜索放在同一轮工具请求中；实际模型请求次数取决于模型行为和任务依赖。
+## TUI
 
-默认开启鼠标捕获，普通鼠标拖动会交给 Kero，可能无法直接使用终端原生选字和复制；按 Ctrl+G 可关闭捕获并把鼠标操作交回终端，再按一次重新开启，关闭后的选择行为取决于终端及其设置。有些终端支持按住 Shift 强制原生选字，但具体操作取决于终端及其设置，Kero 无法保证。鼠标滚轮、拖动、窗口失焦和松开事件依赖终端及复用器的鼠标与焦点报告支持；在不支持或丢失事件时可使用 PgUp/PgDn，拖动卡住时按 Esc 或调整窗口大小停止。
+Kero opens a full-screen TUI in an interactive terminal. The conversation is Markdown-rendered in the center pane; a bordered input box sits at the bottom; a status line below it shows the model, context usage, project name, Git diff stats, and permission mode.
 
-交互命令：`/help` 显示帮助；`/status` 显示当前会话、工作区、模型和权限模式；`/models` 列出模型配置；`/model <名称>` 为当前会话选择配置；`/model auto` 恢复自动或默认选择；`/sessions` 搜索并选择当前工作区的会话；`/rename <标题>` 重命名当前会话；`/resume <id>` 直接切换到指定会话；`/exit` 退出。TUI 会话选择器中直接输入搜索词，上下键选择，Enter 打开。以 `/` 开头的输入保留为命令。
+### Keys
 
-新会话在发送第一条消息前不会写入磁盘；未使用的会话不会留下日志。会话 ID 只在欢迎卡、`/status` 和 `/sessions` 中出现；需要恢复历史时，在同一工作区运行 `kero --resume <id>`。会话以 JSONL 格式保存在用户配置目录中。会话日志和输入历史可能包含源代码及其他敏感信息。
+| Key | Action |
+|---|---|
+| Enter | Send message; queues input while a reply is running |
+| Alt+Enter / Ctrl+J | Insert newline |
+| `/` | Open command menu |
+| Esc | Cancel reply / clear input / dismiss confirmation |
+| Ctrl+C | Cancel reply and clear queue, or clear input |
+| Ctrl+D Ctrl+D | Quit (two presses within ~2 s) |
+| PgUp / PgDn | Scroll conversation |
+| Ctrl+O | Expand or collapse tool output |
+| Ctrl+G | Toggle mouse capture |
 
-`/status` 区分下次模型选择和本次打开会话后最近的实际请求。恢复时显示工作区、日志中最近一次模型选择、最近用户任务及可从消息记录观察的状态；模型选择记录不证明请求已发送，助手回复也不证明任务完成。恢复会话会加载此前的用户、助手和工具消息，而下次请求可能因预算省略部分历史。会话标题作为元数据追加到现有 JSONL；旧会话以首条用户消息作为默认标题，未发送消息的新会话仍不会写入磁盘。
+### Mouse
 
-重定向输入或输出、或设置 `TERM=dumb` 时，使用纯文本输入输出：按 Enter 提交，行末输入 `\` 续行，以 `/` 开头的输入作为命令，输入 `/exit` 退出。工具运行时显示进度，完成后显示结果摘要；完整结果可在交互终端恢复会话后按 Ctrl+O 查看，也可在会话 JSONL 中查看。提供给模型和会话日志的命令结果最多保留 64 KiB。TUI 权限确认显示完整命令或补丁，长行自动换行，使用上下键或 PgUp/PgDn 滚动；按 `y` 允许或 `n`、Esc 拒绝，Enter 不会批准操作。
+Mouse capture is on by default. Scroll the conversation with the wheel; hold the left button and drag to the top or bottom edge for continuous scroll (up to 3 lines per 80 ms). Release or move away to stop.
 
-`run_command` 在 Windows 上使用 `cmd.exe /C`，在其他平台使用 `/bin/sh -c`。命令结果反映整个 shell 命令的退出状态；管道或后续命令可能掩盖之前的失败。长任务会自动继续，每 32 次模型请求显示进度，每 16 次命令请求提醒检查进度，不会仅因命令相似而停止；连续四轮工具调用及结果完全相同时，或单轮达到 256 次模型请求时暂停并提示检查。工具结果保存在会话中，可发送消息继续；可随时取消当前回复。
+When capture is on, the terminal's native text selection may be suppressed depending on your terminal. Press Ctrl+G to release the mouse back to the terminal; some terminals support Shift-drag for native selection regardless of capture state.
 
-当最新一轮本身超出模型窗口时，可以发送一条较短的新消息，让程序省略超限的旧轮次；也可以切换到更大窗口的模型或开始新会话。被省略的内容不会发送给模型，继续时应重新说明仍需遵循的约束、决定和验证结果；完整历史仍保存在会话日志中。
+### Slash commands
 
-真实模型编程闭环回归可通过设置 `KERO_E2E_BASE_URL`、`KERO_E2E_MODEL` 和可选的 `KERO_E2E_API_KEY`，运行 `go test ./internal/agent -run TestLiveCodingLoop -count=1`。测试在临时工作区中要求模型先运行失败的测试、跨文件修复并复测；会调用配置的模型服务。
+| Command | Description |
+|---|---|
+| `/help` | Show key bindings and commands |
+| `/status` | Current session, workspace, model, and permission |
+| `/models` | List configured profiles |
+| `/model <name>` | Switch profile for this session |
+| `/model auto` | Restore routing |
+| `/sessions` | Search and resume a session |
+| `/rename <title>` | Rename the current session |
+| `/resume <id>` | Open a session by ID |
+| `/exit` | Quit |
 
-文件读取支持指定行范围；搜索支持普通文本或 Go 正则表达式，并跳过 `.git` 和被忽略的路径。编辑已有文件前，必须在当前会话中先读取该文件。程序会检查读取后文件是否发生变化，并在替换前再次检查，但无法消除与外部写入程序之间的所有竞争情况。
+### Tool output
 
-## 权限
+Each tool call shows a one-line status and a short result preview by default. Press Ctrl+O to expand the full command and output; press again to collapse. Failed or rejected calls are marked. File edits display a red/green diff.
 
-- `ask`：每次修改文件或执行命令时请求确认。
-- `workspace`：允许修改工作区内的文件，执行命令时请求确认。
-- `auto`：允许修改工作区内的文件并自动执行命令。
+## Sessions
 
-文件工具的访问范围限制在工作区内。命令没有沙箱隔离，无论工作区范围如何，都可能访问其他文件或网络；仅在信任模型和工作区时选择 `auto`。配置修改将在下次启动时生效。
+Sessions are stored as JSONL files in the user config directory. A session is only written to disk after the first message is sent.
+
+Restore a session with `kero -c` (most recent), `kero -r` (interactive picker), or `kero -s <id>`. Sessions are workspace-scoped; a session started in one directory cannot be resumed from another.
+
+The session title shown in `/sessions` and the picker is set with `/rename` and defaults to the first user message. Session IDs appear in the welcome card, `/status`, and the picker.
+
+**Note:** session logs and input history may contain source code and other sensitive information.
+
+## Context and long sessions
+
+The status bar shows an estimated context usage (`used / window`). The estimate is based on UTF-8 byte counts of the session history and excludes the system prompt and tool definitions; it is not the actual token count returned by the API.
+
+When the history exceeds the request budget, Kero drops the oldest complete turns. Where budget allows, it appends a limited verbatim excerpt of earlier messages as a summary, labelled with its source and truncation point. The excerpt cannot guarantee that all constraints, file edits, or test results are preserved; restate critical requirements when continuing a long session.
+
+Long tasks continue automatically. Progress is reported every 32 model requests. A task pauses (with a prompt to continue) if four consecutive tool call rounds produce identical calls and results, or if a single round reaches 256 model requests.
+
+## Plain-text mode
+
+When input or output is redirected, or `TERM=dumb` is set, Kero uses plain-text I/O: press Enter to send, end a line with `\` to continue it, type a command starting with `/` or type `/exit` to quit.
+
+Full tool output can be read by resuming the session in an interactive terminal and pressing Ctrl+O.
+
+## Tools
+
+| Tool | Description |
+|---|---|
+| `read_file` | Read a file, optionally a line range |
+| `search` | Search file contents (plain text or Go regex) |
+| `list_files` | List or match files in the workspace |
+| `edit_file` | Apply a precise replacement to a file read this session |
+| `run_command` | Run a shell command (`cmd.exe /C` on Windows, `/bin/sh -c` elsewhere) |
+
+Edits require reading the file first in the current session. Kero checks for external modifications after the read and again before writing; it cannot eliminate all races with concurrent writers.
+
+Command exit status reflects the whole shell command. Pipes and `&&` chains may mask failures from earlier stages.
+
+## Building from source
+
+With plain Go tooling:
+
+```sh
+go build -o kero ./cmd/kero                             # local build
+go test ./...                                            # run tests
+
+# cross-compile
+GOOS=linux  GOARCH=amd64 go build -o kero-linux-amd64  ./cmd/kero
+GOOS=darwin GOARCH=arm64 go build -o kero-darwin-arm64 ./cmd/kero
+```
+
+Or with the provided Makefile:
+
+```sh
+make build        # local build, version from git describe
+make build-all    # cross-compile windows/amd64, linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 into dist/
+make test         # go test ./...
+make vet          # go vet ./...
+make clean        # remove build artifacts
+```
+
+The release version is injected at build time:
+
+```sh
+go build -ldflags "-X main.version=v0.1.0" -o kero ./cmd/kero
+```
+
+## End-to-end test
+
+Set `KERO_E2E_BASE_URL`, `KERO_E2E_MODEL`, and optionally `KERO_E2E_API_KEY`, then run:
+
+```sh
+go test ./internal/agent -run TestLiveCodingLoop -count=1
+```
+
+The test spins up a temporary workspace, asks the model to fix a failing test across two files, and verifies the result.
+
+## License
+
+MIT. A `LICENSE` file has not yet been added to the repository.

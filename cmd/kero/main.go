@@ -24,6 +24,8 @@ import (
 	"kero/internal/tui"
 )
 
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "kero:", err)
@@ -61,7 +63,7 @@ func run() error {
 		return e
 	}
 	if opts.version {
-		fmt.Println("kero dev")
+		fmt.Println("kero " + version)
 		return nil
 	}
 	root, e := os.Getwd()
@@ -383,7 +385,6 @@ func parseStartupOptions(args []string) (startupOptions, error) {
 	fs.Usage = func() {
 		fmt.Fprintln(fs.Output(), "Usage: kero [options]\n       kero config [path]\n\nOptions:")
 		fs.PrintDefaults()
-		fmt.Fprintln(fs.Output(), "\n--resume/-s, --select/-r, --continue/-c and --version/-v are mutually exclusive.")
 	}
 	fs.VarP(sessionIDValue{target: &opts.resume}, "resume", "s", "Resume the specified session")
 	fs.BoolVarP(&opts.selectSession, "select", "r", false, "Interactively select a session in the current workspace")
@@ -419,7 +420,8 @@ func parseStartupOptions(args []string) (startupOptions, error) {
 		}
 	}
 	if modes > 1 {
-		return opts, errors.New("--resume/-s, -r, -c and --version/-v cannot be combined")
+		fs.Usage()
+		return opts, errors.New("conflicting options")
 	}
 	return opts, nil
 }

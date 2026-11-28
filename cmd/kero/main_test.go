@@ -153,14 +153,14 @@ func TestStartupCLIWorkspaceAndLatest(t *testing.T) {
 		t.Fatalf("noninteractive: %s, %v", out, err)
 	}
 	out, err = call(root, "-r", "-c")
-	if err == nil || !strings.Contains(out, "cannot be combined") {
+	if err == nil || !strings.Contains(out, "-c, --continue") {
 		t.Fatalf("conflicting: %s, %v", out, err)
 	}
 	out, err = call(root, "--help")
 	if err != nil {
 		t.Fatalf("help: %s, %v", out, err)
 	}
-	for _, line := range []string{"-c, --continue", "-r, --select", "-s, --resume <session-id>", "-v, --version", "-h, --help", "kero config [path]", "mutually exclusive"} {
+	for _, line := range []string{"-c, --continue", "-r, --select", "-s, --resume <session-id>", "-v, --version", "-h, --help", "kero config [path]"} {
 		if strings.Count(out, line) != 1 {
 			t.Errorf("help must contain %q once: %s", line, out)
 		}
