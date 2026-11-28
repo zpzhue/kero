@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"kero/internal/agent"
+	"kero/internal/provider"
 	"kero/internal/session"
 	"kero/internal/terminal"
 	"kero/internal/tools"
@@ -21,6 +22,7 @@ const helpText = "**Commands**\n\n" +
 	"- /model <name> — use a profile for this session\n" +
 	"- /model auto — restore automatic or default selection\n" +
 	"- /sessions — choose another session for this workspace\n" +
+	"- /rename <title> — rename the current session\n" +
 	"- /resume <id> — open a session by ID\n" +
 	"- /exit — leave Kero\n\n" +
 	"**Keys**\n\n" +
@@ -33,7 +35,8 @@ const helpText = "**Commands**\n\n" +
 	"- PgUp / PgDn scroll the conversation\n" +
 	"- Ctrl+G enable or disable mouse scrolling (default on)\n" +
 	"- Approval: ↑/↓ or PgUp/PgDn scroll, y approve, n/Esc deny\n" +
-	"- Ctrl+C cancel a reply and its queue, clear the input, or exit\n"
+	"- Ctrl+C cancel a reply and its queue, or clear the input\n" +
+	"- Ctrl+D twice within 2 seconds exit when idle with no draft\n"
 
 func (m *Model) command(text string) tea.Cmd {
 	switch {
@@ -51,6 +54,15 @@ func (m *Model) command(text string) tea.Cmd {
 		m.selectModel("")
 	case text == "/sessions":
 		m.openPicker()
+	case text == "/rename" || strings.HasPrefix(text, "/rename "):
+		title := strings.TrimSpace(strings.TrimPrefix(text, "/rename"))
+		if title == "" {
+			m.addSystem("Usage: /rename <title>")
+		} else if err := m.sess.AppendEvent("title", map[string]string{"title": title}); err != nil {
+			m.addSystem("Cannot rename session: " + err.Error())
+		} else {
+			m.addSystem("Session title updated.")
+		}
 	case strings.HasPrefix(text, "/resume "):
 		id := strings.TrimSpace(strings.TrimPrefix(text, "/resume "))
 		if id == "" {
@@ -160,7 +172,7 @@ func (m *Model) openPicker() {
 		m.addSystem("No saved sessions for this workspace.")
 		return
 	}
-	picker := &sessionPicker{items: sessions}
+	picker := &sessionPicker{items: sessions, all: sessions}
 	for i, item := range sessions {
 		if item.ID == m.sess.ID() {
 			picker.cursor = i
@@ -173,44 +185,121 @@ func (m *Model) openPicker() {
 }
 
 func (m *Model) handlePickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	id, done := m.pickerKey(msg)
+	if !done {
+		return m, nil
+	}
+	m.picker = nil
+	m.layout()
+	if id != "" && id != m.sess.ID() {
+		if err := m.switchSession(id); err != nil {
+			m.addSystem("Cannot open session: " + err.Error())
+		}
+	}
+	return m, m.drainQueue()
+}
+
+// pickerKey handles navigation and filtering for both session pickers.
+func (m *Model) pickerKey(msg tea.KeyMsg) (string, bool) {
 	switch msg.String() {
-	case "up", "k":
+	case "up":
 		if m.picker.cursor > 0 {
 			m.picker.cursor--
 		}
 		m.keepCursorVisible()
-	case "down", "j":
+	case "down":
 		if m.picker.cursor < len(m.picker.items)-1 {
 			m.picker.cursor++
 		}
 		m.keepCursorVisible()
 	case "enter":
-		id := m.picker.items[m.picker.cursor].ID
-		m.picker = nil
-		m.layout()
-		if id == m.sess.ID() {
-			return m, m.drainQueue()
+		if len(m.picker.items) == 0 {
+			return "", false
 		}
-		if err := m.switchSession(id); err != nil {
-			m.addSystem("Cannot open session: " + err.Error())
-		}
-		return m, m.drainQueue()
+		return m.picker.items[m.picker.cursor].ID, true
 	case "esc", "ctrl+c":
-		m.picker = nil
-		m.layout()
-		return m, m.drainQueue()
+		return "", true
+	case "backspace":
+		runes := []rune(m.picker.query)
+		if len(runes) > 0 {
+			m.picker.query = string(runes[:len(runes)-1])
+			m.filterPicker()
+		}
+	default:
+		if msg.Type == tea.KeyRunes {
+			m.picker.query += string(msg.Runes)
+			m.filterPicker()
+		}
 	}
-	return m, nil
+	return "", false
+}
+
+type startupPicker struct {
+	model    *Model
+	selected string
+}
+
+func newStartupPicker(sessions []session.Summary) *startupPicker {
+	return &startupPicker{model: &Model{width: 80, height: 24, picker: &sessionPicker{items: sessions, all: sessions}}}
+}
+
+func (p *startupPicker) Init() tea.Cmd { return nil }
+
+func (p *startupPicker) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		p.model.width, p.model.height = msg.Width, msg.Height
+	case tea.KeyMsg:
+		id, done := p.model.pickerKey(msg)
+		if done {
+			p.selected = id
+			return p, tea.Quit
+		}
+	}
+	return p, nil
+}
+
+func (p *startupPicker) View() string { return p.model.pickerView(p.model.height) }
+
+// SelectSession displays the same picker as /sessions without opening a session.
+// A cancelled selection returns an empty ID.
+func SelectSession(sessions []session.Summary) (string, error) {
+	p := newStartupPicker(sessions)
+	_, err := tea.NewProgram(p, tea.WithAltScreen()).Run()
+	return p.selected, err
+}
+
+func (m *Model) filterPicker() {
+	query := strings.ToLower(m.picker.query)
+	m.picker.items = nil
+	for _, item := range m.picker.all {
+		if strings.Contains(strings.ToLower(item.Title+" "+item.Preview+" "+item.ID), query) {
+			m.picker.items = append(m.picker.items, item)
+		}
+	}
+	m.picker.cursor, m.picker.offset = 0, 0
 }
 
 func (m *Model) keepCursorVisible() {
-	const visible = 8
+	visible := max(1, m.pickerRows)
 	if m.picker.cursor < m.picker.offset {
 		m.picker.offset = m.picker.cursor
 	}
 	if m.picker.cursor >= m.picker.offset+visible {
 		m.picker.offset = m.picker.cursor - visible + 1
 	}
+}
+
+func (m *Model) recoveryText(messages []provider.Message) string {
+	task, state := session.RecoverySummary(messages)
+	model := m.sess.SavedModelSelection()
+	if model == "" {
+		model = "not recorded"
+	}
+	if task == "" {
+		task = "not recorded"
+	}
+	return fmt.Sprintf("**Restored session**\n\n- Workspace: `%s`\n- Last saved model selection (not proof of a request): %s\n- Latest user task: %s\n- History: %s\n\nSaved history is shown here. The next model request may omit earlier turns due to its context budget; a notice identifies omissions.", terminal.Safe(m.root), terminal.Safe(model), terminal.Safe(task), state)
 }
 
 func (m *Model) switchSession(id string) error {
@@ -232,16 +321,34 @@ func (m *Model) switchSession(id string) error {
 	m.invalidate()
 	m.touch()
 	m.follow = true
-	m.addSystem(fmt.Sprintf("Opened session `%s`.", terminal.Safe(id)))
+	m.addSystem(m.recoveryText(messages))
 	return nil
 }
 
-func (m *Model) pickerView() string {
-	width := max(24, m.width-6)
-	const visible = 8
-	end := min(len(m.picker.items), m.picker.offset+visible)
+func (m *Model) pickerView(height int) string {
+	if height <= 0 || m.width <= 0 {
+		return ""
+	}
+	if height < 5 || m.width < 20 {
+		label := "Esc cancel"
+		if m.width < len(label) {
+			label = "Esc"
+		}
+		return fitLines(lipgloss.Place(m.width, height, lipgloss.Center, lipgloss.Center, ansi.Truncate(label, m.width, "")), height)
+	}
+	width := min(96, m.width-6)
+	m.pickerRows = min(8, height-4)
+	m.keepCursorVisible()
+	end := min(len(m.picker.items), m.picker.offset+m.pickerRows)
 	var b strings.Builder
-	b.WriteString(dimStyle.Render("Select a session  ·  ↑/↓ move  ·  Enter open  ·  Esc cancel"))
+	header := "Search: " + strings.ReplaceAll(terminal.Safe(m.picker.query), "\n", " ")
+	b.WriteString(dimStyle.Render(ansi.Truncate(header, width, "…")))
+	b.WriteString("\n")
+	help := "Up/Down move  Enter open  Esc cancel"
+	if width < 38 {
+		help = "Esc cancel"
+	}
+	b.WriteString(dimStyle.Render(ansi.Truncate(help, width, "")))
 	b.WriteString("\n")
 	for i := m.picker.offset; i < end; i++ {
 		item := m.picker.items[i]
@@ -250,26 +357,30 @@ func (m *Model) pickerView() string {
 			cursor = "› "
 		}
 		marker := ""
-		if item.ID == m.sess.ID() {
-			marker = "  [current]"
+		if m.sess != nil && item.ID == m.sess.ID() {
+			marker = " [current]"
+		}
+		title := terminal.Safe(item.Title)
+		if title == "" {
+			title = "Untitled"
 		}
 		preview := terminal.Safe(item.Preview)
 		if preview == "" {
 			preview = "no user messages"
 		}
-		line := fmt.Sprintf("%s%s%s  %s  %s", cursor, item.Updated.Local().Format("2006-01-02 15:04"), marker, ansi.Truncate(preview, max(10, width-40), "…"), terminal.Safe(shortID(item.ID)))
+		line := fmt.Sprintf("%s%s%s  %s  %s — %s", cursor, item.Updated.Local().Format("2006-01-02 15:04"), marker, terminal.Safe(shortID(item.ID)), ansi.Truncate(title, 24, "…"), ansi.Truncate(preview, 35, "…"))
+		if width < 55 {
+			line = fmt.Sprintf("%s%s", cursor, title)
+		}
+		line = ansi.Truncate(line, width, "…")
 		if i == m.picker.cursor {
 			line = userStyle.Render(line)
 		}
-		b.WriteString(ansi.Truncate(line, width, "…"))
+		b.WriteString(line)
 		b.WriteString("\n")
 	}
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("62")).
-		Padding(0, 1).
-		Width(width)
-	return box.Render(strings.TrimRight(b.String(), "\n"))
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("62")).Padding(0, 1).Width(width).Render(strings.TrimRight(b.String(), "\n"))
+	return fitLines(lipgloss.Place(m.width, height, lipgloss.Center, lipgloss.Center, box), height)
 }
 
 func shortID(id string) string {

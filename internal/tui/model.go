@@ -76,14 +76,19 @@ type Model struct {
 	contextBytes   int
 	git            gitStatus
 
-	busy        bool
-	expandTools bool
-	queued      []string
-	turnStarted time.Time
-	cancel      context.CancelFunc
-	confirm     *confirmRequest
-	picker      *sessionPicker
-	slash       slashMenu
+	busy           bool
+	expandTools    bool
+	queued         []string
+	turnStarted    time.Time
+	cancel         context.CancelFunc
+	confirm        *confirmRequest
+	picker         *sessionPicker
+	slash          slashMenu
+	pickerRows     int
+	exitPhase      int
+	exitGeneration uint64
+	exitDeadline   time.Time
+	exitNotice     string
 }
 
 type confirmRequest struct {
@@ -145,6 +150,9 @@ func New(opts Options) *Model {
 	m.dirty = true
 	m.contextBytes = historySize(opts.Messages)
 	m.follow = true
+	if len(opts.Messages) > 0 {
+		m.addSystem(m.recoveryText(opts.Messages))
+	}
 	return m
 }
 
@@ -176,6 +184,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
+	case exitTimerMsg:
+		if msg.generation != m.exitGeneration || msg.phase != m.exitPhase {
+			return m, nil
+		}
+		confirm := m.exitPhase == exitConfirming && m.exitBlockedReason() == ""
+		m.resetExit()
+		if confirm {
+			return m, tea.Quit
+		}
+		return m, nil
+
 	case modelUpdateMsg:
 		return m, m.waitModelUpdate()
 
@@ -215,6 +234,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.MouseMsg:
+		m.resetExit()
 		return m, m.handleMouse(msg)
 
 	case dragScrollTickMsg:
@@ -229,6 +249,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.dragTick()
 
 	case tea.BlurMsg:
+		m.resetExit()
 		m.stopDrag()
 		return m, nil
 
@@ -304,6 +325,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.Type == tea.KeyCtrlD {
+		return m, m.exitKey(time.Now())
+	}
+	m.resetExit()
 	if msg.Type == tea.KeyEsc || msg.Type == tea.KeyCtrlC {
 		m.stopDrag()
 	}
@@ -353,12 +378,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.queued = nil
 			return m, nil
 		}
-		if strings.TrimSpace(m.input.Value()) != "" {
+		if m.input.Value() != "" {
 			m.input.Reset()
 			m.layout()
-			return m, nil
 		}
-		return m, tea.Quit
+		return m, nil
 	case "enter":
 		text := strings.TrimSpace(m.input.Value())
 		if text == "" {
@@ -397,6 +421,63 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	m.input, cmd = m.input.Update(msg)
 	m.layout()
 	return m, cmd
+}
+
+const (
+	exitIdle = iota
+	exitArmed
+	exitConfirming
+	exitRepeating
+)
+
+const exitWindow = 2 * time.Second
+const exitRepeatGuard = 300 * time.Millisecond
+
+func (m *Model) exitBlockedReason() string {
+	switch {
+	case m.confirm != nil:
+		return "Resolve the approval prompt before exiting."
+	case m.picker != nil:
+		return "Close the session picker before exiting."
+	case m.busy || len(m.queued) != 0:
+		return "A task or queued message is active; finish or cancel it before exiting."
+	case m.input.Value() != "":
+		return "Draft preserved; send or clear it before exiting."
+	default:
+		return ""
+	}
+}
+
+func (m *Model) resetExit() {
+	if m.exitPhase == exitIdle && m.exitNotice == "" {
+		return
+	}
+	m.exitGeneration++
+	m.exitPhase = exitIdle
+	m.exitDeadline = time.Time{}
+	m.exitNotice = ""
+}
+
+func (m *Model) exitTimer(phase int, notice string, delay time.Duration) tea.Cmd {
+	m.exitGeneration++
+	m.exitPhase = phase
+	m.exitNotice = notice
+	generation := m.exitGeneration
+	return tea.Tick(delay, func(time.Time) tea.Msg { return exitTimerMsg{generation: generation, phase: phase} })
+}
+
+func (m *Model) exitKey(now time.Time) tea.Cmd {
+	if reason := m.exitBlockedReason(); reason != "" {
+		return m.exitTimer(exitIdle, reason, exitWindow)
+	}
+	if m.exitPhase == exitConfirming || m.exitPhase == exitRepeating {
+		return m.exitTimer(exitRepeating, "Repeated Ctrl+D detected; release the keys and try again.", exitRepeatGuard)
+	}
+	if m.exitPhase == exitArmed && now.Before(m.exitDeadline) {
+		return m.exitTimer(exitConfirming, "Release Ctrl+D to exit.", exitRepeatGuard)
+	}
+	m.exitDeadline = now.Add(exitWindow)
+	return m.exitTimer(exitArmed, "Press Ctrl+D again within 2 seconds to exit.", exitWindow)
 }
 
 func (m *Model) answerConfirm(ok bool) {
@@ -539,8 +620,6 @@ func (m *Model) View() string {
 	overlay := ""
 	if m.confirm != nil {
 		overlay = m.confirmView()
-	} else if m.picker != nil {
-		overlay = m.pickerView()
 	}
 	used := lipgloss.Height(input) + lipgloss.Height(footer)
 	if activity != "" {
@@ -550,7 +629,7 @@ func (m *Model) View() string {
 		used += lipgloss.Height(overlay)
 	}
 	menu := ""
-	if overlay == "" {
+	if overlay == "" && m.picker == nil {
 		menu = m.slashMenuView(m.height - used - 1)
 		if menu != "" {
 			used += lipgloss.Height(menu)
@@ -566,7 +645,9 @@ func (m *Model) View() string {
 	}
 
 	var body string
-	if len(m.entries) == 0 && !m.busy && m.confirm == nil && m.picker == nil {
+	if m.picker != nil && m.confirm == nil {
+		body = m.pickerView(height)
+	} else if len(m.entries) == 0 && !m.busy && m.confirm == nil {
 		body = m.welcomeView(height)
 	} else {
 		m.ensureRendered()
@@ -627,7 +708,6 @@ func (m *Model) addSystem(text string) {
 	m.entries = append(m.entries, entry{kind: entrySystem, text: text})
 	m.touch()
 }
-
 
 func (m *Model) touch() {
 	m.dirty = true
@@ -731,6 +811,9 @@ func (m *Model) inputView() string {
 // activityView shows the running turn and queued messages just above the composer.
 func (m *Model) activityView() string {
 	var lines []string
+	if m.exitNotice != "" {
+		lines = append(lines, dimStyle.Render(m.exitNotice))
+	}
 	if m.busy {
 		elapsed := ""
 		if !m.turnStarted.IsZero() {

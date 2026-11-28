@@ -33,17 +33,18 @@ type sessionInfo struct {
 
 // Session owns an exclusive lock and an append-only event log until Close.
 type Session struct {
-	mu       sync.Mutex
-	id       string
-	file     *os.File
-	lock     net.Listener
-	path     string
-	root     string
-	started  bool
-	buffered [][]byte
-	pending  []string
-	failed   error
-	closed   bool
+	mu        sync.Mutex
+	id        string
+	file      *os.File
+	lock      net.Listener
+	path      string
+	root      string
+	started   bool
+	buffered  [][]byte
+	pending   []string
+	failed    error
+	selection string
+	closed    bool
 }
 
 // Open creates a session when id is empty, or resumes an existing session.
@@ -207,6 +208,14 @@ func (s *Session) load(root string) ([]provider.Message, error) {
 			}
 			s.pending = pending
 			messages = append(messages, message)
+		case "model_selection":
+			var selection struct {
+				Profile string `json:"profile"`
+				Model   string `json:"model"`
+			}
+			if json.Unmarshal(e.Data, &selection) == nil {
+				s.selection = selection.Profile + " (" + selection.Model + ")"
+			}
 		default:
 			if strings.TrimSpace(e.Kind) == "" {
 				return nil, errors.New("invalid session event kind")
@@ -220,6 +229,42 @@ func (s *Session) load(root string) ([]provider.Message, error) {
 		return nil, fmt.Errorf("seek session: %w", err)
 	}
 	return messages, nil
+}
+
+// SavedModelSelection returns the last recorded selection, not proof of a request.
+func (s *Session) SavedModelSelection() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.selection
+}
+
+// RecoverySummary describes only observable message history.
+func RecoverySummary(messages []provider.Message) (string, string) {
+	task := ""
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			task = strings.Join(strings.Fields(messages[i].Content), " ")
+			break
+		}
+	}
+	if r := []rune(task); len(r) > 200 {
+		task = string(r[:200]) + "… [truncated]"
+	}
+	state := "No saved messages."
+	if len(messages) > 0 {
+		last := messages[len(messages)-1]
+		state = "Last assistant response recorded; task completion is unknown."
+		if last.Role == "user" || last.Role == "tool" || len(last.ToolCalls) > 0 {
+			state = "No subsequent assistant response recorded; task status is unknown."
+		}
+		for _, m := range messages {
+			if m.Role == "tool" && m.Content == "execution status unknown" {
+				state += " A tool execution status is unknown; inspect the workspace."
+				break
+			}
+		}
+	}
+	return task, state
 }
 
 // ID returns the session identifier.

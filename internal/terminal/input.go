@@ -10,7 +10,7 @@ import (
 	"github.com/chzyer/readline"
 )
 
-const mainPrompt = "你 > "
+const mainPrompt = "You > "
 
 // Input reads conversation messages and responses to prompts.
 type Input struct {
@@ -39,7 +39,7 @@ func NewWithReader(historyPath string, reader *bufio.Reader) (*Input, error) {
 		AutoComplete:           slashCompleter{input: input},
 		DisableAutoSaveHistory: true,
 		InterruptPrompt:        "^C",
-		EOFPrompt:              "退出",
+		EOFPrompt:              "Exit",
 	})
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func (i *Input) Read() (string, error) {
 		}
 		i.completing = false
 		if i.Interactive() {
-			i.rl.SetPrompt("续行 > ")
+			i.rl.SetPrompt("Continue > ")
 		}
 	}
 	message := strings.Join(lines, "\n")
@@ -130,15 +130,15 @@ func (i *Input) Confirm(prompt string) bool {
 	if !i.Interactive() {
 		out = os.Stderr
 	}
-	fmt.Fprintln(out, "需要确认以下操作：")
+	fmt.Fprintln(out, "Approval required for:")
 	fmt.Fprintln(out, Safe(prompt))
-	answer, err := i.Prompt("允许执行吗？[y/N] ")
+	answer, err := i.Prompt("Allow? [y/N] ")
 	answer = strings.TrimSpace(answer)
 	approved := err == nil && (strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes"))
 	if approved {
-		fmt.Fprintln(out, "已确认。")
+		fmt.Fprintln(out, "Approved.")
 	} else {
-		fmt.Fprintln(out, "已取消此操作。")
+		fmt.Fprintln(out, "Declined.")
 	}
 	return approved
 }
@@ -153,19 +153,20 @@ func (i *Input) Close() error {
 
 // PrintHelp prints available interactive commands and input instructions.
 func PrintHelp() {
-	fmt.Println("可用命令：")
-	fmt.Println("  /help          显示帮助")
-	fmt.Println("  /exit          退出 Kero")
-	fmt.Println("  /sessions      选择当前工作区的会话")
-	fmt.Println("  /resume <id>   恢复指定会话")
-	fmt.Println("  /status        查看会话状态")
-	fmt.Println("  /models        查看已配置的模型配置")
-	fmt.Println("  /model <name>  为本次会话选择模型配置")
-	fmt.Println("  /model auto    恢复自动或默认模型选择")
+	fmt.Println("Commands:")
+	fmt.Println("  /help            Show help")
+	fmt.Println("  /exit            Exit Kero")
+	fmt.Println("  /sessions        Select a session in this workspace")
+	fmt.Println("  /rename <title>  Rename the current session")
+	fmt.Println("  /resume <id>     Resume a session")
+	fmt.Println("  /status          Show session status")
+	fmt.Println("  /models          List configured model profiles")
+	fmt.Println("  /model <name>    Select a model profile for this session")
+	fmt.Println("  /model auto      Restore automatic or default selection")
 	if interactiveTerminal() {
-		fmt.Println("输入消息后按回车发送；以 / 开头的输入会作为命令。")
-		fmt.Println("输入 / 后按 Tab 补全命令；行末输入 \\ 可续行，方向键可浏览历史。")
+		fmt.Println("Press Enter to send; input starting with / is treated as a command.")
+		fmt.Println("Press Tab to complete commands, end a line with \\ to continue, and use arrow keys for history.")
 	} else {
-		fmt.Println("以 / 开头的输入会作为命令；行末 \\ 可继续输入下一行。")
+		fmt.Println("Input starting with / is treated as a command; end a line with \\ to continue.")
 	}
 }

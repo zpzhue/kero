@@ -9,6 +9,7 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 	github.com/charmbracelet/x/ansi v0.10.2
 	github.com/chzyer/readline v1.5.1
+	github.com/spf13/pflag v1.0.6
 )
 
 require (

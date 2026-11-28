@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-var ErrCancelled = errors.New("已取消配置")
+var ErrCancelled = errors.New("configuration cancelled")
 
 type Config struct {
 	BaseURL    string `json:"base_url"`
@@ -155,17 +155,17 @@ func ConfigureMenu(in *bufio.Reader, old Config) (Config, error) {
 	}
 	c.DefaultProfile = old.defaultProfileName()
 	for {
-		fmt.Printf("\n配置方案：%s（默认：%s）\n", strings.Join(c.ProfileNames(), "、"), c.DefaultProfile)
-		fmt.Println("1. 编辑或新增方案  2. 选择默认方案  3. 修改权限  4. 保存  0. 取消")
-		choice, err := readConfigLine(in, "请选择", "")
+		fmt.Printf("\nProfiles: %s (default: %s)\n", strings.Join(c.ProfileNames(), ", "), c.DefaultProfile)
+		fmt.Println("1. Edit or add a profile  2. Select default  3. Change permission  4. Save  0. Cancel")
+		choice, err := readConfigLine(in, "Choose", "")
 		if err != nil {
 			return old, err
 		}
 		switch choice {
 		case "1":
-			name, err := askConfig(in, "方案名称（输入现有名称编辑，或输入新名称）", c.DefaultProfile, false, func(s string) string {
+			name, err := askConfig(in, "Profile name (existing or new)", c.DefaultProfile, false, func(s string) string {
 				if s == "" {
-					return "名称不能为空"
+					return "profile name cannot be empty"
 				}
 				return ""
 			})
@@ -178,9 +178,9 @@ func ConfigureMenu(in *bufio.Reader, old Config) (Config, error) {
 			}
 			c.Profiles[name] = profile
 		case "2":
-			name, err := askConfig(in, "默认方案名称", c.DefaultProfile, false, func(s string) string {
+			name, err := askConfig(in, "Default profile name", c.DefaultProfile, false, func(s string) string {
 				if _, ok := c.Profiles[s]; !ok {
-					return "方案不存在，请输入列表中的名称"
+					return "profile not found; choose a name from the list"
 				}
 				return ""
 			})
@@ -203,16 +203,16 @@ func ConfigureMenu(in *bufio.Reader, old Config) (Config, error) {
 		case "0":
 			return old, ErrCancelled
 		default:
-			fmt.Println("请输入 0、1、2、3 或 4。")
+			fmt.Println("Enter 0, 1, 2, 3 or 4.")
 		}
 	}
 }
 
 func readConfigLine(in *bufio.Reader, label, value string) (string, error) {
 	if value == "" {
-		value = "未设置"
+		value = "not set"
 	}
-	fmt.Printf("%s [%s]：", label, value)
+	fmt.Printf("%s [%s]: ", label, value)
 	s, err := in.ReadString('\n')
 	if err != nil {
 		return "", err
@@ -232,7 +232,7 @@ func askConfig(in *bufio.Reader, label, value string, clear bool, validate func(
 			s = ""
 		}
 		if reason := validate(s); reason != "" {
-			fmt.Println("输入无效：" + reason + "，请重试。")
+			fmt.Println("Invalid input: " + reason + "; try again.")
 			continue
 		}
 		return s, nil
@@ -241,29 +241,29 @@ func askConfig(in *bufio.Reader, label, value string, clear bool, validate func(
 
 func configureProfile(in *bufio.Reader, p Profile, context bool) (Profile, error) {
 	var err error
-	fmt.Println("配置模型服务。按回车保留方括号中的当前值；首次配置请填写必填项。")
-	p.BaseURL, err = askConfig(in, "服务地址（必填，例如 https://api.openai.com/v1 或 http://localhost:11434/v1）", p.BaseURL, false, func(s string) string {
+	fmt.Println("Configure the model service. Press Enter to keep the value in brackets; required fields must be set.")
+	p.BaseURL, err = askConfig(in, "Service URL (required; e.g. https://api.openai.com/v1 or http://localhost:11434/v1)", p.BaseURL, false, func(s string) string {
 		if (Profile{BaseURL: s, Model: "model"}).validate() != nil {
-			return "请输入不含凭据、查询或片段的 HTTP(S) 地址"
+			return "enter an HTTP(S) URL without credentials, query or fragment"
 		}
 		return ""
 	})
 	if err != nil {
 		return p, err
 	}
-	p.Model, err = askConfig(in, "模型 ID（必填，例如 gpt-4o）", p.Model, false, func(s string) string {
+	p.Model, err = askConfig(in, "Model ID (required; e.g. gpt-4o)", p.Model, false, func(s string) string {
 		if strings.TrimSpace(s) == "" {
-			return "模型 ID 不能为空"
+			return "model ID cannot be empty"
 		}
 		return ""
 	})
 	if err != nil {
 		return p, err
 	}
-	fmt.Println("API 密钥请存入环境变量；这里只填写变量名，不填写密钥。无需认证时可留空，输入 - 清除已有设置。")
-	p.APIKeyEnv, err = askConfig(in, "API 密钥环境变量名（例如 OPENAI_API_KEY，可选）", p.APIKeyEnv, true, func(s string) string {
+	fmt.Println("Store the API key in an environment variable; enter only its name here. Leave empty for no authentication, or enter - to clear it.")
+	p.APIKeyEnv, err = askConfig(in, "API key environment variable name (optional; e.g. OPENAI_API_KEY)", p.APIKeyEnv, true, func(s string) string {
 		if strings.ContainsAny(s, "=\x00") {
-			return "环境变量名不能包含 = 或空字符"
+			return "environment variable name cannot contain = or NUL"
 		}
 		return ""
 	})
@@ -271,10 +271,10 @@ func configureProfile(in *bufio.Reader, p Profile, context bool) (Profile, error
 		return p, err
 	}
 	if context {
-		value, e := askConfig(in, "上下文 token 上限（0 表示自动发现，失败时使用 32768）", strconv.Itoa(p.ContextTokens), false, func(s string) string {
+		value, e := askConfig(in, "Context token limit (0 for discovery; defaults to 32768)", strconv.Itoa(p.ContextTokens), false, func(s string) string {
 			n, e := strconv.Atoi(s)
 			if e != nil || n < 0 {
-				return "请输入非负整数"
+				return "enter a nonnegative integer"
 			}
 			return ""
 		})
@@ -290,12 +290,12 @@ func configurePermission(in *bufio.Reader, current string) (string, error) {
 	if current == "" {
 		current = "ask"
 	}
-	fmt.Println("权限模式：ask 每次确认编辑和命令；workspace 允许工作区编辑、命令需确认；auto 自动允许编辑和命令（命令可访问工作区以外的内容）。")
-	return askConfig(in, "权限模式（ask / workspace / auto）", current, false, func(s string) string {
+	fmt.Println("Permissions: ask confirms edits and commands; workspace allows workspace edits but confirms commands; auto allows both (commands can access outside the workspace).")
+	return askConfig(in, "Permission mode (ask / workspace / auto)", current, false, func(s string) string {
 		switch s {
 		case "ask", "workspace", "auto":
 			return ""
 		}
-		return "请选择 ask、workspace 或 auto"
+		return "choose ask, workspace or auto"
 	})
 }

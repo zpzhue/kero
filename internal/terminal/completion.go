@@ -5,7 +5,7 @@ import "strings"
 // slashCompleter completes only the first line of a conversation message.
 type slashCompleter struct{ input *Input }
 
-var slashCommands = []string{"/exit", "/help", "/model", "/model auto", "/models", "/resume", "/sessions", "/status"}
+var slashCommands = []string{"/exit", "/help", "/model", "/model auto", "/models", "/rename", "/resume", "/sessions", "/status"}
 
 // Commands lists the interactive commands offered for completion.
 func Commands() []string { return append([]string(nil), slashCommands...) }

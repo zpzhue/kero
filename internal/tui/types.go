@@ -59,9 +59,16 @@ type confirmRequestMsg struct {
 
 type renderTickMsg time.Time
 
+type exitTimerMsg struct {
+	generation uint64
+	phase      int
+}
+
 // sessionPicker lists sessions for /sessions.
 type sessionPicker struct {
 	items  []session.Summary
+	all    []session.Summary
+	query  string
 	cursor int
 	offset int
 }

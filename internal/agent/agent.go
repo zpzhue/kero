@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"kero/internal/config"
@@ -84,6 +85,7 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 
 	var previous [sha256.Size]byte
 	repeated := 0
+	commandCount := 0
 	for requestNumber := 1; requestNumber <= maxTurnRequests; requestNumber++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -104,7 +106,13 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 			return err
 		}
 		if stats.DroppedMessages > 0 {
-			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Omitted %d earlier messages; bounded excerpts may be included and are incomplete. Review earlier constraints and verification before continuing.", stats.DroppedMessages)})
+			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Omitted %d earlier messages from the model request. Saved history is unchanged; retained historical excerpts are incomplete and may omit constraints, edits, and test results.", stats.DroppedMessages)})
+			for _, item := range prepared {
+				if strings.HasPrefix(item.Content, "Incomplete verbatim excerpts") {
+					emit(Event{Kind: EventNotice, Text: "Historical evidence sent to the model:\n" + item.Content})
+					break
+				}
+			}
 		}
 		emit(Event{Kind: EventRequestStart})
 
@@ -125,6 +133,12 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 		fingerprint := sha256.New()
 		for index, call := range reply.ToolCalls {
 			start := Event{Kind: EventToolStart, Tool: call.Function.Name, Index: index + 1, Count: len(reply.ToolCalls)}
+			if call.Function.Name == "run_command" {
+				commandCount++
+				if commandCount%16 == 0 {
+					emit(Event{Kind: EventNotice, Text: fmt.Sprintf("This turn requested %d shell commands. Review their commands and results for progress; execution continues, and you can cancel.", commandCount)})
+				}
+			}
 			start.Command = commandOf(call)
 			emit(start)
 

@@ -35,7 +35,7 @@ func (r *Renderer) WriteReply(s string) {
 		return
 	}
 	if !r.started {
-		r.write("助手\n")
+		r.write("Assistant\n")
 		r.started = true
 	}
 	r.writeStream(s)
@@ -83,15 +83,15 @@ func (r *Renderer) ToolResult(result string) {
 		maxRunes = 300
 	)
 
-	status := "完成"
+	status := "completed"
 	if result == "execution status unknown" {
-		status = "状态未知"
+		status = "status unknown"
 	} else if result == "Cancelled before execution" || strings.HasPrefix(result, "Error:") || strings.Contains(result, "\nError:") {
-		status = "失败或拒绝"
+		status = "failed or denied"
 	}
-	r.write("结果（" + status + "）\n")
+	r.write("Result (" + status + ")\n")
 	if result == "" {
-		r.write("  （无输出）\n")
+		r.write("  (no output)\n")
 		return
 	}
 
@@ -119,7 +119,7 @@ func (r *Renderer) ToolResult(result string) {
 		r.write("\n")
 	}
 	if end < len(result) {
-		r.write("（仅显示摘要；在交互终端恢复会话后按 Ctrl+O 查看完整结果，或查看会话 JSONL。）\n")
+		r.write("(Preview only; resume in an interactive terminal and press Ctrl+O for full output, or inspect the session JSONL.)\n")
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 // Summary describes a session available to resume.
 type Summary struct {
 	ID      string
+	Title   string
 	Updated time.Time
 	Preview string
 }
@@ -60,9 +61,9 @@ func List(root string) ([]Summary, error) {
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		preview, ok := listPreview(filepath.Join(dir, name), root)
+		title, preview, ok := listPreview(filepath.Join(dir, name), root)
 		if ok {
-			result = append(result, Summary{ID: id, Updated: info.ModTime(), Preview: preview})
+			result = append(result, Summary{ID: id, Title: title, Updated: info.ModTime(), Preview: preview})
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {
@@ -74,46 +75,50 @@ func List(root string) ([]Summary, error) {
 	return result, nil
 }
 
-func listPreview(path, root string) (string, bool) {
+func listPreview(path, root string) (string, string, bool) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
 	defer file.Close()
 	reader := bufio.NewReader(file)
 	first := true
 	foundUser := false
 	preview := ""
+	title := ""
 	var pending []string
 	for {
 		line, err := reader.ReadBytes('\n')
 		if err != nil {
-			return preview, errors.Is(err, io.EOF) && len(line) == 0 && !first
+			if title == "" {
+				title = preview
+			}
+			return title, preview, errors.Is(err, io.EOF) && len(line) == 0 && !first
 		}
 		var e event
 		if json.Unmarshal(line, &e) != nil || e.Version != eventVersion {
-			return "", false
+			return "", "", false
 		}
 		if first {
 			first = false
 			var info sessionInfo
 			if e.Kind != "session" || json.Unmarshal(e.Data, &info) != nil || info.Root == "" ||
 				(info.Root != root && !(runtime.GOOS == "windows" && strings.EqualFold(info.Root, root))) {
-				return "", false
+				return "", "", false
 			}
 			continue
 		}
 		switch e.Kind {
 		case "session":
-			return "", false
+			return "", "", false
 		case "message":
 			var message provider.Message
 			if json.Unmarshal(e.Data, &message) != nil {
-				return "", false
+				return "", "", false
 			}
 			pending, err = nextPending(pending, message)
 			if err != nil {
-				return "", false
+				return "", "", false
 			}
 			if !foundUser && message.Role == "user" {
 				foundUser = true
@@ -123,9 +128,16 @@ func listPreview(path, root string) (string, bool) {
 					preview = string(runes[:100]) + "…"
 				}
 			}
+		case "title":
+			var data struct {
+				Title string `json:"title"`
+			}
+			if json.Unmarshal(e.Data, &data) == nil {
+				title = strings.TrimSpace(data.Title)
+			}
 		default:
 			if strings.TrimSpace(e.Kind) == "" {
-				return "", false
+				return "", "", false
 			}
 		}
 	}

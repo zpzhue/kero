@@ -10,7 +10,7 @@ import (
 	"kero/internal/terminal"
 )
 
-const slashMenuMaxRows = 8
+const slashMenuMaxRows = 9
 
 // slashDescriptions holds the short help shown next to each candidate.
 // Candidates come from terminal.Commands(); unknown ones show no description.
@@ -20,6 +20,7 @@ var slashDescriptions = map[string]string{
 	"/model":      "use a profile for this session: /model <name>",
 	"/model auto": "restore automatic or default selection",
 	"/models":     "list configured model profiles",
+	"/rename":     "rename current session: /rename <title>",
 	"/resume":     "open a session by ID: /resume <id>",
 	"/sessions":   "choose another session for this workspace",
 	"/status":     "session, workspace, model, and permission",

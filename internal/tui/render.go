@@ -368,7 +368,7 @@ func (m *Model) confirmView() string {
 func (m *Model) welcomeView(height int) string {
 	heading := titleStyle.Render("Kero") + "  " + dimStyle.Render("local coding assistant")
 	if height < 12 || m.width < 48 {
-		content := heading + "\n\n" + dimStyle.Render("/help shows commands.")
+		content := heading + "\n\n" + dimStyle.Render("/help shows commands. Ctrl+D twice to exit.")
 		return fitLines(lipgloss.Place(m.width, height, lipgloss.Center, lipgloss.Center, content), height)
 	}
 	contentWidth := min(96, max(60, m.width/2), m.width-8)
@@ -380,7 +380,7 @@ func (m *Model) welcomeView(height int) string {
 		welcomeField("Model", m.modelLabel(), contentWidth),
 		welcomeField("Permission", m.permission, contentWidth),
 		"",
-		dimStyle.Render("/help shows commands."),
+		dimStyle.Render("/help shows commands. Ctrl+D twice to exit."),
 	}
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

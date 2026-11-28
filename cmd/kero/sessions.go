@@ -17,23 +17,39 @@ func chooseSession(input *terminal.Input, root, current string) (string, error) 
 		return "", err
 	}
 	if len(sessions) == 0 {
-		fmt.Println("当前工作区还没有保存的会话。")
+		fmt.Println("No saved sessions in this workspace.")
 		return "", nil
 	}
-	fmt.Println("当前工作区的会话 · 最近更新在前")
+	query, err := input.Prompt("Search title, preview or ID (leave empty for all): ")
+	if err != nil {
+		return "", err
+	}
+	query = strings.ToLower(strings.TrimSpace(query))
+	filtered := sessions[:0]
+	for _, s := range sessions {
+		if strings.Contains(strings.ToLower(s.Title+" "+s.Preview+" "+s.ID), query) {
+			filtered = append(filtered, s)
+		}
+	}
+	sessions = filtered
+	if len(sessions) == 0 {
+		fmt.Println("No matching sessions; try a different search.")
+		return "", nil
+	}
+	fmt.Println("Sessions in this workspace, most recently updated first:")
 	for i, s := range sessions {
 		marker := ""
 		if s.ID == current {
-			marker = "  [当前]"
+			marker = "  [current]"
 		}
 		preview := terminal.Safe(s.Preview)
 		if preview == "" {
-			preview = "尚无用户消息"
+			preview = "no user messages"
 		}
-		fmt.Printf("%d. %s%s\n   %s\n   %s\n", i+1, s.Updated.Local().Format("2006-01-02 15:04"), marker, preview, s.ID)
+		fmt.Printf("%d. %s%s  %s\n   %s\n   %s\n", i+1, s.Updated.Local().Format("2006-01-02 15:04"), marker, terminal.Safe(s.Title), preview, s.ID)
 	}
 	for {
-		text, err := input.Prompt("请选择编号（输入 0 取消）：")
+		text, err := input.Prompt("Select a number (0 to cancel): ")
 		if err != nil {
 			return "", err
 		}
@@ -43,11 +59,11 @@ func chooseSession(input *terminal.Input, root, current string) (string, error) 
 		}
 		n, err := strconv.Atoi(text)
 		if err != nil || n < 0 || n > len(sessions) {
-			fmt.Println("编号无效，请重新输入。")
+			fmt.Println("Invalid number; try again.")
 			continue
 		}
 		if n == 0 {
-			fmt.Println("已取消选择会话。")
+			fmt.Println("Session selection cancelled.")
 			return "", nil
 		}
 		return sessions[n-1].ID, nil
@@ -55,6 +71,11 @@ func chooseSession(input *terminal.Input, root, current string) (string, error) 
 }
 
 func printRecoveredConversation(messages []provider.Message) {
+	task, state := session.RecoverySummary(messages)
+	if task != "" {
+		fmt.Printf("Latest task (saved history): %s\n", terminal.Safe(task))
+	}
+	fmt.Printf("History status: %s\nSaved history differs from the context sent with the next request; omissions will be reported.\n", state)
 	count := 0
 	for _, m := range messages {
 		if (m.Role == "user" || m.Role == "assistant") && m.Content != "" {
@@ -62,20 +83,20 @@ func printRecoveredConversation(messages []provider.Message) {
 		}
 	}
 	if count == 0 {
-		fmt.Println("尚无历史对话")
+		fmt.Println("No conversation history")
 		return
 	}
-	fmt.Printf("历史对话 · %d 条\n", count)
+	fmt.Printf("Conversation history: %d messages\n", count)
 	for _, m := range messages {
 		if (m.Role == "user" || m.Role == "assistant") && m.Content != "" {
-			label := "你"
+			label := "You"
 			if m.Role == "assistant" {
-				label = "助手"
+				label = "Assistant"
 			}
 			fmt.Printf("\n%s\n%s\n", label, terminal.Safe(m.Content))
 		} else if m.Role == "tool" && m.Content == "execution status unknown" {
-			fmt.Println("\n工具执行状态未知，请检查工作区。")
+			fmt.Println("\nTool execution status unknown; inspect the workspace.")
 		}
 	}
-	fmt.Println("\n历史结束")
+	fmt.Println("\nEnd of history")
 }
