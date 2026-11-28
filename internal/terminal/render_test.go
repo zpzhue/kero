@@ -189,18 +189,18 @@ func TestToolResultTruncatesAfterTwelveLines(t *testing.T) {
 	r.ToolResult(strings.Join(lines, "\n"))
 	out := buf.String()
 
-	for _, want := range lines[:12] {
+	for _, want := range lines[:2] {
 		if !strings.Contains(out, want) {
 			t.Fatalf("preview line %q missing from truncated output %q", want, out)
 		}
 	}
-	for _, dropped := range lines[12:] {
+	for _, dropped := range lines[2:] {
 		if strings.Contains(out, dropped) {
 			t.Fatalf("output beyond the line limit %q was printed: %q", dropped, out)
 		}
 	}
 
-	preview := strings.Join(lines[:12], "\n")
+	preview := strings.Join(lines[:2], "\n")
 	if strings.TrimSpace(out) == strings.TrimSpace(preview) {
 		t.Fatalf("truncated output has no notice beyond the preview: %q", out)
 	}

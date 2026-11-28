@@ -213,8 +213,25 @@ func TestLooksLikeDiffFindsEmbeddedPreview(t *testing.T) {
 func TestToolViewNormalizesCRLFBeforeSplittingLines(t *testing.T) {
 	m := testModel(t)
 	m.entries = []entry{{kind: entryTool, tool: "run_command", text: "first\r\nsecond\r\nstandalone\rprogress"}}
+	m.expandTools = true
 	view := m.View()
 	if strings.Contains(view, `first\r`) || strings.Contains(view, `second\r`) || !strings.Contains(view, `standalone\rprogress`) {
 		t.Fatalf("incorrect carriage return rendering: %q", view)
+	}
+}
+
+func TestCompactAndExpandedRestoredToolOutput(t *testing.T) {
+	m := testModel(t)
+	output := strings.Repeat("line\n", 450) + "Error: exit status 1"
+	call := provider.ToolCall{ID: "c", Function: provider.FunctionCall{Name: "run_command", Arguments: `{"command":"echo hello"}`}}
+	m.entries = historyEntries([]provider.Message{{Role: "assistant", ToolCalls: []provider.ToolCall{call}}, {Role: "tool", ToolCallID: "c", Content: output}})
+	compact := m.content()
+	if !strings.Contains(compact, "failed") || !strings.Contains(compact, "Ctrl+O") || strings.Contains(compact, "exit status 1") {
+		t.Fatalf("unexpected compact view: %s", compact)
+	}
+	m.expandTools = true
+	expanded := m.content()
+	if !strings.Contains(expanded, "exit status 1") || !strings.Contains(expanded, "echo hello") {
+		t.Fatal("expanded view omitted command or complete result")
 	}
 }

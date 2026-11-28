@@ -47,8 +47,6 @@ type toolResultMsg agent.Event
 
 type noticeMsg string
 
-type commandsMsg []string
-
 type turnDoneMsg struct{ err error }
 
 type modelUpdateMsg struct{}

@@ -79,11 +79,17 @@ func (r *Renderer) EndReply() bool {
 // ToolResult displays a bounded preview of the result.
 func (r *Renderer) ToolResult(result string) {
 	const (
-		maxLines = 12
-		maxRunes = 2000
+		maxLines = 2
+		maxRunes = 300
 	)
 
-	r.write("结果\n")
+	status := "完成"
+	if result == "execution status unknown" {
+		status = "状态未知"
+	} else if result == "Cancelled before execution" || strings.HasPrefix(result, "Error:") || strings.Contains(result, "\nError:") {
+		status = "失败或拒绝"
+	}
+	r.write("结果（" + status + "）\n")
 	if result == "" {
 		r.write("  （无输出）\n")
 		return
@@ -113,7 +119,7 @@ func (r *Renderer) ToolResult(result string) {
 		r.write("\n")
 	}
 	if end < len(result) {
-		r.write("（输出过长，终端仅显示部分内容；完整结果已提供给模型并保存到会话。）\n")
+		r.write("（仅显示摘要；在交互终端恢复会话后按 Ctrl+O 查看完整结果，或查看会话 JSONL。）\n")
 	}
 }
 

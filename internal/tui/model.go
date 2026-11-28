@@ -275,10 +275,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case commandsMsg:
-		m.addCommands([]string(msg))
-		return m, nil
-
 	case confirmRequestMsg:
 		m.stopDrag()
 		m.confirm = &confirmRequest{prompt: msg.prompt, reply: msg.reply}
@@ -493,8 +489,6 @@ func (m *Model) submit(text string) tea.Cmd {
 			m.send(toolOutputMsg(ev.Text))
 		case agent.EventNotice:
 			m.send(noticeMsg(ev.Text))
-		case agent.EventCommands:
-			m.send(commandsMsg(ev.Commands))
 		}
 	}
 	confirm := func(prompt string) bool {
@@ -634,17 +628,6 @@ func (m *Model) addSystem(text string) {
 	m.touch()
 }
 
-func (m *Model) addCommands(commands []string) {
-	if len(commands) == 0 {
-		return
-	}
-	var b strings.Builder
-	b.WriteString("Command requests this turn (execution and results are shown above):\n")
-	for i, command := range commands {
-		fmt.Fprintf(&b, "%d. `%s`\n", i+1, strings.ReplaceAll(command, "`", "\\`"))
-	}
-	m.addSystem(b.String())
-}
 
 func (m *Model) touch() {
 	m.dirty = true

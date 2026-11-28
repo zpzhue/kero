@@ -45,9 +45,8 @@ func init() {
 
 // toolFailed reports whether a tool result represents an error.
 func toolFailed(result string) bool {
-	return result == "Cancelled before execution" ||
-		strings.HasPrefix(result, "Error:") ||
-		strings.Contains(result, "\nError:")
+	return result == "Cancelled before execution" || result == "execution status unknown" ||
+		strings.HasPrefix(result, "Error:") || strings.Contains(result, "\nError:")
 }
 
 // historyEntries converts restored messages into renderable entries.
@@ -69,7 +68,7 @@ func historyEntries(messages []provider.Message) []entry {
 			}
 		case "tool":
 			call := calls[message.ToolCallID]
-			e := entry{kind: entryTool, text: message.Content, tool: call.Function.Name}
+			e := entry{kind: entryTool, text: message.Content, tool: call.Function.Name, failed: toolFailed(message.Content)}
 			if call.Function.Name == "run_command" {
 				e.command = commandFromCall(call)
 			}
@@ -188,7 +187,7 @@ func (m *Model) toolView(e *entry) string {
 	if e.tool == "" {
 		header = glyphStyle.Render(glyph) + " " + toolStyle.Render("tool")
 	}
-	if e.command != "" {
+	if e.command != "" && !m.expandTools {
 		command := strings.ReplaceAll(terminal.Safe(e.command), "\n", " ")
 		room := m.width - lipgloss.Width(header) - 8
 		if room > 12 {
@@ -212,12 +211,16 @@ func (m *Model) toolView(e *entry) string {
 		return header
 	}
 
-	diff := looksLikeDiff(e.text)
-	maxLines, maxRunes := 20, 2400
-	if m.expandTools {
-		maxLines, maxRunes = 400, 40000
+	text := e.text
+	if m.expandTools && e.command != "" {
+		text = "Command:\n" + e.command + "\n\n" + text
 	}
-	body, total, truncated := previewToolText(e.text, maxLines, maxRunes)
+	diff := looksLikeDiff(text)
+	body, total, truncated := previewToolText(text, 2, 300)
+	if m.expandTools {
+		body = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+		truncated = false
+	}
 	if body == "" {
 		body = "(no output)"
 	}
@@ -263,10 +266,11 @@ func previewToolText(s string, maxLines, maxRunes int) (string, int, bool) {
 		if len(out) >= maxLines {
 			break
 		}
-		if runes+len([]rune(line)) > maxRunes {
-			line = string([]rune(line)[:max(0, maxRunes-runes)])
+		lineRunes := []rune(line)
+		if runes+len(lineRunes) > maxRunes {
+			line = string(lineRunes[:max(0, maxRunes-runes)])
 			out = append(out, line)
-			break
+			return strings.Join(out, "\n"), total, true
 		}
 		out = append(out, line)
 		runes += len([]rune(line)) + 1

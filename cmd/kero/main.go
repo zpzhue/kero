@@ -304,18 +304,11 @@ func run() error {
 				if ev.Command != "" {
 					fmt.Printf("命令请求：\n%s\n", terminal.Safe(ev.Command))
 				}
-		case agent.EventToolOutput:
-				renderer.WriteToolOutput(ev.Text)
 			case agent.EventToolResult:
 				renderer.EndReply()
 				terminal.NewRenderer(os.Stdout).ToolResult(ev.Text)
 			case agent.EventNotice:
 				fmt.Printf("【上下文】%s\n", terminal.Safe(ev.Text))
-			case agent.EventCommands:
-				fmt.Println("\n本轮命令请求（是否执行及执行结果以上方工具结果为准）：")
-				for i, command := range ev.Commands {
-					fmt.Printf("%d. %s\n", i+1, terminal.Safe(command))
-				}
 			}
 		}, input.Confirm)
 		messages = runner.Messages

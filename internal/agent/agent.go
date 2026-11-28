@@ -41,8 +41,6 @@ const (
 	EventToolResult
 	// EventNotice carries a status line such as a context-budget notice.
 	EventNotice
-	// EventCommands summarizes commands requested during the turn.
-	EventCommands
 )
 
 // Event is a presentation event. Only the fields relevant to Kind are set.
@@ -54,7 +52,6 @@ type Event struct {
 	Index    int
 	Count    int
 	Duration time.Duration
-	Commands []string
 }
 
 // Runner owns the mutable state of one open session.
@@ -78,12 +75,6 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 	if emit == nil {
 		emit = func(Event) {}
 	}
-	var requests []string
-	defer func() {
-		if len(requests) > 0 {
-			emit(Event{Kind: EventCommands, Commands: requests})
-		}
-	}()
 
 	message := provider.Message{Role: "user", Content: text}
 	if err := r.Session.AppendMessage(message); err != nil {
@@ -135,9 +126,6 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 		for index, call := range reply.ToolCalls {
 			start := Event{Kind: EventToolStart, Tool: call.Function.Name, Index: index + 1, Count: len(reply.ToolCalls)}
 			start.Command = commandOf(call)
-			if start.Command != "" {
-				requests = append(requests, start.Command)
-			}
 			emit(start)
 
 			var result string
