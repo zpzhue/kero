@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"kero/internal/agent"
 	"kero/internal/config"
 	"kero/internal/modelinfo"
 	"kero/internal/provider"
@@ -253,5 +254,22 @@ func TestConsecutiveToolsStayCompactAndKeepFailureDetails(t *testing.T) {
 	expanded := m.content()
 	if !strings.Contains(expanded, "second") || !strings.Contains(expanded, "more detail") {
 		t.Fatalf("expanded output lost details: %s", expanded)
+	}
+}
+
+func TestStreamingToolFailureKeepsExpandableResult(t *testing.T) {
+	m := testModel(t)
+	m.Update(toolStartMsg(agent.Event{Tool: "run_command", Command: "example"}))
+	m.Update(toolOutputMsg("working\nmore output\n"))
+	if view := m.content(); !strings.Contains(view, "running") || !strings.Contains(view, "working") {
+		t.Fatalf("streaming output missing: %s", view)
+	}
+	m.Update(toolResultMsg(agent.Event{Text: "working\nmore output\nError: exit status 1"}))
+	if view := m.content(); !strings.Contains(view, "failed") || !strings.Contains(view, "Ctrl+O") {
+		t.Fatalf("failed output missing status or expansion: %s", view)
+	}
+	m.expandTools = true
+	if view := m.content(); !strings.Contains(view, "Error: exit status 1") || !strings.Contains(view, "more output") {
+		t.Fatalf("expanded output missing failure: %s", view)
 	}
 }

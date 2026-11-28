@@ -147,3 +147,74 @@ func TestLongToolLoopPreservesSession(t *testing.T) {
 		})
 	}
 }
+
+func TestIndependentToolCallsShareModelRound(t *testing.T) {
+	for _, batched := range []bool{false, true} {
+		t.Run(fmt.Sprintf("batched=%t", batched), func(t *testing.T) {
+			switch runtime.GOOS {
+			case "windows":
+				t.Setenv("APPDATA", t.TempDir())
+			case "darwin":
+				t.Setenv("HOME", t.TempDir())
+			default:
+				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			}
+			root := t.TempDir()
+			for _, name := range []string{"a.txt", "b.txt"} {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				requests++
+				var body struct {
+					Messages []provider.Message `json:"messages"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if requests == 1 || (!batched && requests == 2) {
+					calls := `{"index":0,"id":"a","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}`
+					if requests == 2 {
+						calls = `{"index":0,"id":"b","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b.txt\"}"}}`
+					}
+					if batched {
+						calls += `,{"index":1,"id":"b","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"b.txt\"}"}}`
+					}
+					fmt.Fprintf(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[%s]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n", calls)
+					return
+				}
+				var found int
+				for _, msg := range body.Messages {
+					if msg.Role == "tool" && (msg.Content == "a.txt" || msg.Content == "b.txt") {
+						found++
+					}
+				}
+				if found != 2 {
+					t.Errorf("model received %d tool results, want 2", found)
+				}
+				fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer server.Close()
+			s, messages, err := session.Open("", root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			runner := Runner{Session: s, Workspace: new(tools.Workspace), Root: root, Permission: "auto", Client: provider.Client{BaseURL: server.URL, Model: "test"}, Window: 65536, Messages: messages}
+			if err := runner.Send(context.Background(), "read both", nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			want := 3
+			if batched {
+				want = 2
+			}
+			if requests != want {
+				t.Fatalf("requests = %d, want %d", requests, want)
+			}
+		})
+	}
+}

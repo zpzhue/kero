@@ -320,7 +320,7 @@ func (m *Model) markdown(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return ""
 	}
-	width := min(120, max(1, m.width-2))
+	width := min(120, max(2, m.width-2))
 	if m.md == nil || m.mdWidth != width {
 		style := styles.DarkStyleConfig
 		inlineColor := "117"
@@ -338,10 +338,12 @@ func (m *Model) markdown(s string) string {
 		}
 		m.md, m.mdWidth = renderer, width
 	}
-	out, err := m.md.Render(stripHeadingMarkers(s))
+	prepared, tables := m.prepareTables(stripHeadingMarkers(s))
+	out, err := m.md.Render(prepared)
 	if err != nil {
 		return s
 	}
+	out = m.restoreTables(out, tables, width)
 	return ansi.Hardwrap(strings.Trim(out, "\n"), width, true)
 }
 
