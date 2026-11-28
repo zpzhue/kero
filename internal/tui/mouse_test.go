@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,7 +11,6 @@ import (
 func mouseHistory(t *testing.T) *Model {
 	t.Helper()
 	m := testModel(t)
-	m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
 	m.entries = []entry{{kind: entryUser, text: strings.Repeat("history line\n\n", 100)}}
 	m.View()
 	return m
@@ -136,19 +136,28 @@ func TestMouseDoesNotInterceptPickerOrSlashMenu(t *testing.T) {
 	}
 }
 
-func TestMouseCaptureIsOptIn(t *testing.T) {
-	m := testModel(t)
-	if m.mouseEnabled {
-		t.Fatal("mouse capture enabled by default")
-	}
-	_, enable := m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
-	if !m.mouseEnabled || enable == nil {
-		t.Fatal("Ctrl+G did not enable mouse capture")
+func TestMouseCaptureDefaultsOnAndToggles(t *testing.T) {
+	m := mouseHistory(t)
+	if !m.mouseEnabled {
+		t.Fatal("mouse capture was not enabled by default")
 	}
 	m.dragging = true
 	_, disable := m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
-	if m.mouseEnabled || m.dragging || disable == nil {
-		t.Fatal("Ctrl+G did not disable capture and cancel drag")
+	if m.mouseEnabled || m.dragging || disable == nil || reflect.TypeOf(disable()) != reflect.TypeOf(tea.DisableMouse()) {
+		t.Fatal("Ctrl+G did not disable mouse capture and cancel drag")
+	}
+	before := m.scroll.YOffset
+	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonWheelUp, 1, 1))
+	if m.scroll.YOffset != before {
+		t.Fatal("disabled mouse capture still scrolled")
+	}
+	_, enable := m.Update(tea.KeyMsg{Type: tea.KeyCtrlG})
+	if !m.mouseEnabled || enable == nil || reflect.TypeOf(enable()) != reflect.TypeOf(tea.EnableMouseCellMotion()) {
+		t.Fatal("Ctrl+G did not re-enable mouse capture")
+	}
+	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonWheelUp, 1, 1))
+	if m.scroll.YOffset >= before {
+		t.Fatal("re-enabled mouse capture did not scroll")
 	}
 }
 

@@ -15,7 +15,7 @@ func TestProgramStartsAndQuits(t *testing.T) {
 	m := testModel(t)
 	in, write := io.Pipe()
 	var out strings.Builder
-	program := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(&out), tea.WithAltScreen())
+	program := newProgram(m, tea.WithInput(in), tea.WithOutput(&out))
 
 	done := make(chan error, 1)
 	go func() {
@@ -38,6 +38,9 @@ func TestProgramStartsAndQuits(t *testing.T) {
 	}
 
 	screen := out.String()
+	if !strings.Contains(screen, "\x1b[?1002h") || !strings.Contains(screen, "\x1b[?1002l") {
+		t.Fatal("program did not enable mouse tracking at startup and disable it on exit")
+	}
 	for _, want := range []string{"Kero", "test-model", "/help shows commands."} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("screen missing %q:\n%q", want, screen)
@@ -53,7 +56,7 @@ func TestProgramReceivesMouseWheelFromTerminal(t *testing.T) {
 	defer input.Close()
 	var out strings.Builder
 	received := make(chan struct{}, 1)
-	program := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(&out), tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+	program := newProgram(m, tea.WithInput(in), tea.WithOutput(&out), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
 		if _, ok := msg.(tea.MouseMsg); ok {
 			received <- struct{}{}
 		}

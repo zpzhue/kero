@@ -117,6 +117,7 @@ func New(opts Options) *Model {
 		lastReason:    opts.LastReason,
 		input:         input,
 		scroll:        scroll,
+		mouseEnabled:  true,
 		spin:          spin,
 		entries:       historyEntries(opts.Messages),
 		runner: &agent.Runner{
@@ -150,7 +151,7 @@ func New(opts Options) *Model {
 // Run starts the full-screen UI and blocks until the user exits.
 func Run(opts Options) error {
 	m := New(opts)
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithReportFocus())
+	p := newProgram(m)
 	m.send = p.Send
 	_, runErr := p.Run()
 	close(m.done)
@@ -159,6 +160,11 @@ func Run(opts Options) error {
 		closeErr = m.sess.Close()
 	}
 	return errors.Join(runErr, closeErr)
+}
+
+func newProgram(m *Model, extra ...tea.ProgramOption) *tea.Program {
+	options := []tea.ProgramOption{tea.WithAltScreen(), tea.WithReportFocus(), tea.WithMouseCellMotion()}
+	return tea.NewProgram(m, append(options, extra...)...)
 }
 
 func (m *Model) Init() tea.Cmd {
