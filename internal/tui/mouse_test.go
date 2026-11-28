@@ -52,15 +52,20 @@ func TestMouseWheelFollowAndRegions(t *testing.T) {
 
 func TestMouseDragTicksStopAndReverse(t *testing.T) {
 	m := mouseHistory(t)
+	bottom := m.scroll.YOffset
+	before := m.View()
 	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonLeft, 1, 2))
 	_, cmd := m.Update(mouseEvent(tea.MouseActionMotion, tea.MouseButtonLeft, 1, 0))
 	if cmd == nil || m.follow {
 		t.Fatal("edge drag did not begin scrolling")
 	}
 	first := m.scroll.YOffset
+	if bottom-first != 3 || m.View() == before {
+		t.Fatal("top edge did not immediately scroll three visible lines")
+	}
 	_, next := m.Update(cmd())
-	if next == nil || m.scroll.YOffset >= first {
-		t.Fatal("drag did not continue on timer")
+	if next == nil || first-m.scroll.YOffset != 3 {
+		t.Fatal("drag did not continue scrolling three lines per tick")
 	}
 	m.Update(mouseEvent(tea.MouseActionMotion, tea.MouseButtonLeft, 1, 2))
 	old := m.scroll.YOffset
@@ -69,12 +74,17 @@ func TestMouseDragTicksStopAndReverse(t *testing.T) {
 		t.Fatal("stale timer scrolled after leaving edge")
 	}
 	_, down := m.Update(mouseEvent(tea.MouseActionMotion, tea.MouseButtonLeft, 1, m.height-1))
-	if down == nil || m.scroll.YOffset <= old {
-		t.Fatal("bottom edge did not scroll down")
+	if down == nil || m.scroll.YOffset-old != 3 {
+		t.Fatal("bottom edge did not immediately scroll three lines")
+	}
+	old = m.scroll.YOffset
+	_, downNext := m.Update(down())
+	if downNext == nil || m.scroll.YOffset-old != 3 || !m.follow {
+		t.Fatal("bottom edge did not continue scrolling and resume following")
 	}
 	m.Update(mouseEvent(tea.MouseActionRelease, tea.MouseButtonNone, 1, m.height-1))
 	old = m.scroll.YOffset
-	m.Update(down())
+	m.Update(downNext())
 	if m.scroll.YOffset != old {
 		t.Fatal("stale timer scrolled after release")
 	}

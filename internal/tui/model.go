@@ -219,7 +219,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stopDrag()
 			return m, nil
 		}
-		m.scrollBy(m.dragDirection)
+		m.scrollBy(m.dragDirection * dragScrollLines)
 		return m, m.dragTick()
 
 	case tea.BlurMsg:

@@ -6,7 +6,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const dragScrollInterval = 80 * time.Millisecond
+const (
+	dragScrollInterval = 80 * time.Millisecond
+	dragScrollLines    = 3
+)
 
 type dragScrollTickMsg struct{ generation uint64 }
 
@@ -81,6 +84,6 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	if direction == 0 {
 		return nil
 	}
-	m.scrollBy(direction)
+	m.scrollBy(direction * dragScrollLines)
 	return m.dragTick()
 }
