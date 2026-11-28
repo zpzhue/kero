@@ -138,7 +138,11 @@ func (m *Model) content() string {
 	for i := range m.entries {
 		if view := m.entryView(i); view != "" {
 			if b.Len() > 0 {
-				b.WriteString("\n\n")
+				if i > 0 && m.entries[i].kind == entryTool && m.entries[i-1].kind == entryTool {
+					b.WriteString("\n")
+				} else {
+					b.WriteString("\n\n")
+				}
 			}
 			b.WriteString(view)
 		}
@@ -216,7 +220,7 @@ func (m *Model) toolView(e *entry) string {
 		text = "Command:\n" + e.command + "\n\n" + text
 	}
 	diff := looksLikeDiff(text)
-	body, total, truncated := previewToolText(text, 2, 300)
+	body, total, truncated := previewToolText(text, 1, 300)
 	if m.expandTools {
 		body = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 		truncated = false

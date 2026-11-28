@@ -235,3 +235,23 @@ func TestCompactAndExpandedRestoredToolOutput(t *testing.T) {
 		t.Fatal("expanded view omitted command or complete result")
 	}
 }
+
+func TestConsecutiveToolsStayCompactAndKeepFailureDetails(t *testing.T) {
+	m := testModel(t)
+	m.entries = []entry{
+		{kind: entryTool, tool: "search", text: "first\nsecond"},
+		{kind: entryTool, tool: "read_file", text: "Error: missing\nmore detail", failed: true},
+	}
+	compact := m.content()
+	if strings.Contains(compact, "second") || !strings.Contains(compact, "failed") || !strings.Contains(compact, "Ctrl+O") {
+		t.Fatalf("compact output lost status or preview: %s", compact)
+	}
+	if strings.Contains(compact, "\n\n") {
+		t.Fatalf("consecutive tool output has a blank separator: %s", compact)
+	}
+	m.expandTools = true
+	expanded := m.content()
+	if !strings.Contains(expanded, "second") || !strings.Contains(expanded, "more detail") {
+		t.Fatalf("expanded output lost details: %s", expanded)
+	}
+}
