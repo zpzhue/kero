@@ -361,6 +361,9 @@ func run() error {
 				}
 			case agent.EventToolResult:
 				renderer.EndReply()
+				if ev.Outcome.State != "" {
+					fmt.Printf("Command status: %s\n", ev.Outcome.Label())
+				}
 				terminal.NewRenderer(os.Stdout).ToolResult(ev.Text)
 			case agent.EventNotice:
 				fmt.Printf("[Notice] %s\n", terminal.Safe(ev.Text))

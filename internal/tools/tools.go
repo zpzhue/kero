@@ -108,21 +108,31 @@ type Workspace struct {
 // Execute runs a tool call using the current file contents for a standalone edit.
 // Use Workspace.Execute to require a prior read and detect changes across calls.
 func Execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool) string {
-	return (*Workspace)(nil).execute(ctx, root, mode, call, confirm, nil)
+	return (*Workspace)(nil).execute(ctx, root, mode, call, confirm, nil, nil)
 }
 
 // Execute runs a tool call with this session's file snapshots. Ask mode confirms
 // edits and commands, workspace mode confirms commands, and auto confirms neither.
 func (w *Workspace) Execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool) string {
-	return w.execute(ctx, root, mode, call, confirm, nil)
+	return w.execute(ctx, root, mode, call, confirm, nil, nil)
 }
 
 // ExecuteStreaming delivers command output as it arrives, in addition to the bounded result.
 func (w *Workspace) ExecuteStreaming(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string)) string {
-	return w.execute(ctx, root, mode, call, confirm, output)
+	return w.execute(ctx, root, mode, call, confirm, output, nil)
 }
 
-func (w *Workspace) execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string)) string {
+// ExecuteObserved preserves ordinary tool output and separately records command execution state.
+func (w *Workspace) ExecuteObserved(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string)) (string, CommandOutcome) {
+	var outcome CommandOutcome
+	if call.Function.Name == "run_command" {
+		outcome.State = CommandNotRun
+	}
+	text := w.execute(ctx, root, mode, call, confirm, output, &outcome)
+	return text, outcome
+}
+
+func (w *Workspace) execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string), outcome *CommandOutcome) string {
 	if err := ctx.Err(); err != nil {
 		return "Error: " + err.Error()
 	}
@@ -158,7 +168,7 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		if mode != "auto" && (confirm == nil || !confirm("Run command in "+root+":\n"+args.Command)) {
 			return "Error: command denied"
 		}
-		return command(ctx, root, args.Command, output)
+		return commandObserved(ctx, root, args.Command, output, outcome)
 	}
 	if name != "list_files" && name != "read_file" && name != "search" && name != "edit_file" && name != "edit_file_batch" {
 		return "Error: unknown tool: " + name
@@ -658,6 +668,19 @@ func (w *cappedWriter) Write(p []byte) (int, error) {
 }
 
 func command(ctx context.Context, root, command string, onOutput func(string)) string {
+	return commandObserved(ctx, root, command, onOutput, nil)
+}
+
+func commandObserved(ctx context.Context, root, command string, onOutput func(string), outcome *CommandOutcome) string {
+	record := func(state CommandState, ps *os.ProcessState) {
+		if outcome == nil {
+			return
+		}
+		*outcome = CommandOutcome{State: state}
+		if ps != nil && ps.ExitCode() >= 0 {
+			outcome.HasExitCode, outcome.ExitCode = true, ps.ExitCode()
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -688,6 +711,7 @@ func command(ctx context.Context, root, command string, onOutput func(string)) s
 	if err = process.started(cmd); err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		record(CommandFailed, cmd.ProcessState)
 		return "Error: " + err.Error()
 	}
 	done := make(chan struct{})
@@ -712,13 +736,16 @@ func command(ctx context.Context, root, command string, onOutput func(string)) s
 		result += "\n[output truncated]"
 	}
 	if cleanup.cancelled {
+		record(CommandCanceled, nil)
 		if cleanup.err != nil {
 			return result + "\nError: " + ctx.Err().Error() + "; process tree cleanup failed: " + cleanup.err.Error()
 		}
 		return result + "\nError: " + ctx.Err().Error()
 	}
 	if err != nil {
+		record(CommandFailed, cmd.ProcessState)
 		return result + "\nError: " + err.Error()
 	}
+	record(CommandPassed, cmd.ProcessState)
 	return result + "\nExit code: 0"
 }

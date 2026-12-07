@@ -6,6 +6,7 @@ import (
 	"kero/internal/agent"
 	"kero/internal/modelinfo"
 	"kero/internal/session"
+	"kero/internal/tools"
 )
 
 type entryKind int
@@ -29,6 +30,7 @@ type entry struct {
 	streaming bool
 	failed    bool
 	duration  time.Duration
+	outcome   tools.CommandOutcome
 
 	cacheKey   string
 	cacheWidth int

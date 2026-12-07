@@ -16,6 +16,7 @@ import (
 	"kero/internal/agent"
 	"kero/internal/provider"
 	"kero/internal/terminal"
+	"kero/internal/tools"
 )
 
 var (
@@ -122,6 +123,7 @@ func (m *Model) finishTool(ev agent.Event) {
 		if m.entries[i].kind == entryTool && m.entries[i].running {
 			m.entries[i].text = ev.Text
 			m.entries[i].duration = ev.Duration
+			m.entries[i].outcome = ev.Outcome
 			m.entries[i].failed = failed
 			m.entries[i].running = false
 			m.entries[i].cacheKey = ""
@@ -129,7 +131,7 @@ func (m *Model) finishTool(ev agent.Event) {
 			return
 		}
 	}
-	m.entries = append(m.entries, entry{kind: entryTool, text: ev.Text, duration: ev.Duration, failed: failed})
+	m.entries = append(m.entries, entry{kind: entryTool, text: ev.Text, duration: ev.Duration, failed: failed, outcome: ev.Outcome})
 	m.touch()
 }
 
@@ -182,6 +184,12 @@ func (m *Model) toolView(e *entry) string {
 	switch {
 	case e.running:
 		label = "running"
+	case e.outcome.State == tools.CommandPassed:
+		glyph, glyphStyle, label = "✓", okStyle, e.outcome.Label()
+	case e.outcome.State == tools.CommandFailed:
+		glyph, glyphStyle, label = "✗", failStyle, e.outcome.Label()
+	case e.outcome.State != "":
+		glyph, glyphStyle, label = "–", dimStyle, e.outcome.Label()
 	case e.failed:
 		glyph, glyphStyle, label = "✗", failStyle, "failed"
 	default:

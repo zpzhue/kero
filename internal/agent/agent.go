@@ -53,6 +53,7 @@ type Event struct {
 	Index    int
 	Count    int
 	Duration time.Duration
+	Outcome  tools.CommandOutcome
 }
 
 // Runner owns the mutable state of one open session.
@@ -159,6 +160,10 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 			emit(start)
 
 			var result string
+			var outcome tools.CommandOutcome
+			if call.Function.Name == "run_command" {
+				outcome.State = tools.CommandNotRun
+			}
 			execStart := time.Now()
 			approve := func(prompt string) bool {
 				ok := false
@@ -171,11 +176,11 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 			if ctx.Err() != nil {
 				result = "Cancelled before execution"
 			} else {
-				result = r.Workspace.ExecuteStreaming(ctx, r.Root, r.Permission, call, approve, func(text string) {
+				result, outcome = r.Workspace.ExecuteObserved(ctx, r.Root, r.Permission, call, approve, func(text string) {
 					emit(Event{Kind: EventToolOutput, Text: text})
 				})
 			}
-			emit(Event{Kind: EventToolResult, Text: result, Duration: time.Since(execStart)})
+			emit(Event{Kind: EventToolResult, Text: result, Duration: time.Since(execStart), Outcome: outcome})
 			toolMessage := provider.Message{Role: "tool", ToolCallID: call.ID, Content: result}
 			if err := r.Session.AppendMessage(toolMessage); err != nil {
 				return err

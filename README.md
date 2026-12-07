@@ -175,6 +175,8 @@ The default output is text; `jsonl` writes one JSON event per line. Exit status 
 
 Edits require reading the file first in the current session. Kero checks for external modifications after the read and again before writing; it cannot eliminate all races with concurrent writers.
 
+While running a session, Kero labels command outcomes from the executor: passed, failed, canceled, or not run. A model claiming tests passed is not a command result.
+
 Command exit status reflects the whole shell command. Pipes and `&&` chains may mask failures from earlier stages.
 
 ## Building from source
