@@ -60,4 +60,9 @@ jobs:
 
       - name: project instructions and read-only planning
         shell: bash
-        run: go test ./cmd/kero ./internal/agent ./internal/tools -run '^(TestPlanCanResume|TestPlanPermissionThroughCLI|TestProjectInstructions.*|TestSendIncludesCurrentProjectInstructions|TestPlanModeBlocksWritesAndCommandsBeforeApproval|TestHeadless.*|TestBatchEditIsSingleApprovalAndWrite)$' -count=1 -v
+        run: go test ./cmd/kero ./internal/agent ./internal/tools -run '^(TestPlanCanResume|TestPlanPermissionThroughCLI|TestProjectInstructions.*|TestSendIncludesCurrentProjectInstructions|TestPlanModeBlocksWritesAndCommandsBeforeApproval|TestHeadless.*|TestBatchEditIsSingleApprovalAndWrite|TestDoctor.*|TestCommandOutcome.*|TestPreviewMultiFile.*)$' -count=1 -v
+
+
+      - name: TUI permission switching
+        shell: bash
+        run: go test ./internal/tui -run '^TestPermissionSwitch' -count=1 -v

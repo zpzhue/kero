@@ -33,6 +33,10 @@ func Definitions() []provider.Tool {
 		return provider.Tool{Type: "function", Function: provider.ToolDefinition{Name: name, Description: description, Parameters: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}}}
 	}
 	str := func(description string) any { return map[string]any{"type": "string", "description": description} }
+	editItems := map[string]any{"type": "array", "minItems": 1, "maxItems": maxBatchEdits, "items": map[string]any{
+		"type": "object", "properties": map[string]any{"old": str("Unique non-empty original text."), "new": str("Replacement text.")},
+		"required": []string{"old", "new"}, "additionalProperties": false,
+	}}
 	commandDescription := "Run a shell command with the workspace as its working directory. The result reports the shell's exit status; shell operators and pipelines determine which command's status is returned."
 	if runtime.GOOS == "windows" {
 		commandDescription += ` The shell is cmd.exe /C, not PowerShell or a POSIX shell. Use cmd syntax; for environment variables use set "NAME=value" so spaces before & do not become part of the value. Use && or explicit error checks when later commands depend on success; a pipeline or later command can hide an earlier failure.`
@@ -53,12 +57,15 @@ func Definitions() []provider.Tool {
 		}, "query"),
 		definition("edit_file", "Replace one unique exact occurrence in a workspace file after reading it with read_file, or create a new file using empty old text.", map[string]any{"path": str("Workspace-relative file path."), "old": str("Exact existing text, or empty to create a new file."), "new": str("Replacement text.")}, "path", "old", "new"),
 		definition("edit_file_batch", "Apply several non-overlapping exact replacements to one existing file in a single write. Read the file first; all old strings match the original file.", map[string]any{
-			"path": str("Workspace-relative file path."),
-			"edits": map[string]any{"type": "array", "minItems": 1, "maxItems": maxBatchEdits, "items": map[string]any{
-				"type": "object", "properties": map[string]any{"old": str("Unique non-empty original text."), "new": str("Replacement text.")},
-				"required": []string{"old", "new"}, "additionalProperties": false,
-			}},
+			"path":  str("Workspace-relative file path."),
+			"edits": editItems,
 		}, "path", "edits"),
+		definition("preview_multi_file_edit", "Check and preview proposed exact replacements across existing files without writing. Read each file first. The result does not approve or apply any later edits.", map[string]any{
+			"files": map[string]any{"type": "array", "minItems": 1, "maxItems": maxPreviewFiles, "items": map[string]any{
+				"type": "object", "properties": map[string]any{"path": str("Workspace-relative file path."), "edits": editItems},
+				"required": []string{"path", "edits"}, "additionalProperties": false,
+			}},
+		}, "files"),
 		definition("run_command", commandDescription, map[string]any{"command": str("Shell command to run.")}, "command"),
 	}
 }
@@ -88,15 +95,16 @@ func planAllows(name string) bool {
 }
 
 type arguments struct {
-	Path      string     `json:"path"`
-	Query     string     `json:"query"`
-	Edits     []textEdit `json:"edits"`
-	Old       *string    `json:"old"`
-	New       *string    `json:"new"`
-	Command   string     `json:"command"`
-	StartLine *int       `json:"start_line"`
-	EndLine   *int       `json:"end_line"`
-	Regexp    bool       `json:"regexp"`
+	Path      string      `json:"path"`
+	Query     string      `json:"query"`
+	Files     []fileEdits `json:"files"`
+	Edits     []textEdit  `json:"edits"`
+	Old       *string     `json:"old"`
+	New       *string     `json:"new"`
+	Command   string      `json:"command"`
+	StartLine *int        `json:"start_line"`
+	EndLine   *int        `json:"end_line"`
+	Regexp    bool        `json:"regexp"`
 }
 
 // Workspace retains file snapshots for one session. Its zero value is ready to use.
@@ -169,6 +177,9 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 			return "Error: command denied"
 		}
 		return commandObserved(ctx, root, args.Command, output, outcome)
+	}
+	if name == "preview_multi_file_edit" {
+		return w.previewFiles(ctx, root, args.Files)
 	}
 	if name != "list_files" && name != "read_file" && name != "search" && name != "edit_file" && name != "edit_file_batch" {
 		return "Error: unknown tool: " + name

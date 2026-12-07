@@ -171,9 +171,10 @@ The default output is text; `jsonl` writes one JSON event per line. Exit status 
 | `list_files` | List or match files in the workspace |
 | `edit_file` | Apply a precise replacement to a file read this session |
 | `edit_file_batch` | Apply several exact replacements to one file in one write, with a single preview |
+| `preview_multi_file_edit` | Check proposals against previously read files and show one combined preview without writing |
 | `run_command` | Run a shell command (`cmd.exe /C` on Windows, `/bin/sh -c` elsewhere) |
 
-Edits require reading the file first in the current session. Kero checks for external modifications after the read and again before writing; it cannot eliminate all races with concurrent writers.
+Edits require reading the file first in the current session. Kero checks for external modifications after the read and again before writing; it cannot eliminate all races with concurrent writers. A multi-file preview rejects an invalid or stale file before returning the combined preview; it does not guarantee the files will stay unchanged later and is not a cross-file transaction.
 
 While running a session, Kero labels command outcomes from the executor: passed, failed, canceled, or not run. A model claiming tests passed is not a command result.
 
