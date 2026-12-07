@@ -143,6 +143,16 @@ When input or output is redirected, or `TERM=dumb` is set, Kero uses plain-text 
 
 Full tool output can be read by resuming the session in an interactive terminal and pressing Ctrl+O.
 
+## Non-interactive runs
+
+With a profile already configured, run a single read-only task without opening the TUI or answering prompts:
+
+```sh
+kero run --format jsonl --timeout 90s "Explain how configuration is loaded"
+```
+
+The default output is text; `jsonl` writes one JSON event per line. Exit status is 0 for a completed turn and 1 for errors, including timeouts. This command always uses plan permissions, even when the saved permission is `auto`; it can save a session but cannot edit workspace files or run shell commands.
+
 ## Tools
 
 | Tool | Description |

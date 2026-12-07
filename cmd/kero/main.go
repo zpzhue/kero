@@ -33,6 +33,20 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "run" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		root, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		root, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return err
+		}
+		return runHeadless(ctx, os.Args[2:], root, os.Stdout)
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "config" {
 		if len(os.Args) == 3 && os.Args[2] == "path" {
 			p, e := config.Path()
@@ -391,7 +405,7 @@ func parseStartupOptions(args []string) (startupOptions, error) {
 	fs := pflag.NewFlagSet("kero", pflag.ContinueOnError)
 	fs.SetInterspersed(false)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: kero [options]\n       kero config [path]\n\nOptions:")
+		fmt.Fprintln(fs.Output(), "Usage: kero [options]\n       kero config [path]\n       kero run [options] \"prompt\"\n\nOptions:")
 		fs.PrintDefaults()
 	}
 	fs.VarP(sessionIDValue{target: &opts.resume}, "resume", "s", "Resume the specified session")
