@@ -72,7 +72,9 @@ Switch profiles mid-session with `/model <name>` or `/model auto` to restore rou
 
 Choose `plan` in `kero config` (Change permission → Save), or set `"permission": "plan"` in the config file, to make read-only mode the default. New configurations still default to `ask`. Plan mode only exposes list, read and search tools, and the executor rejects any other call. It may still save your conversation.
 
-Use `kero --plan` to override the saved permission for this invocation, including when resuming a session, without changing your config.
+Use `kero --plan` to override the saved permission for this invocation, including when resuming a session, without changing your config. This startup flag locks plan mode until Kero exits.
+
+In the TUI, use `/permission plan` or `/permission ask` when no task or queued message is active. The change applies to that open session until Kero exits and is not written to config. `/permission` shows the current mode.
 
 Commands are not sandboxed. In `auto` mode the model can run arbitrary shell commands; use it only when you trust the model and the workspace. File tools are restricted to the workspace root; commands are not.
 

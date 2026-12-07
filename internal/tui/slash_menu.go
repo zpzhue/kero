@@ -15,15 +15,22 @@ const slashMenuMaxRows = 9
 // slashDescriptions holds the short help shown next to each candidate.
 // Candidates come from terminal.Commands(); unknown ones show no description.
 var slashDescriptions = map[string]string{
-	"/exit":       "leave Kero",
-	"/help":       "show commands and keys",
-	"/model":      "use a profile for this session: /model <name>",
-	"/model auto": "restore automatic or default selection",
-	"/models":     "list configured model profiles",
-	"/rename":     "rename current session: /rename <title>",
-	"/resume":     "open a session by ID: /resume <id>",
-	"/sessions":   "choose another session for this workspace",
-	"/status":     "session, workspace, model, and permission",
+	"/exit":            "leave Kero",
+	"/help":            "show commands and keys",
+	"/model":           "use a profile for this session: /model <name>",
+	"/model auto":      "restore automatic or default selection",
+	"/models":          "list configured model profiles",
+	"/rename":          "rename current session: /rename <title>",
+	"/resume":          "open a session by ID: /resume <id>",
+	"/permission":      "show or change this session’s permission",
+	"/permission plan": "restrict this session to file inspection",
+	"/permission ask":  "require approval for edits and commands",
+	"/sessions":        "choose another session for this workspace",
+	"/status":          "session, workspace, model, and permission",
+}
+
+func tuiCommands() []string {
+	return append(terminal.Commands(), "/permission", "/permission plan", "/permission ask")
 }
 
 // slashMenu is the state of the slash-command popup above the composer.
@@ -62,7 +69,7 @@ func (m *Model) slashItems() []string {
 		return nil
 	}
 	var items []string
-	for _, command := range terminal.Commands() {
+	for _, command := range tuiCommands() {
 		if strings.HasPrefix(command, v) {
 			items = append(items, command)
 		}

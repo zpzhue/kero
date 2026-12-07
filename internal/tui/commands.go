@@ -18,6 +18,7 @@ import (
 const helpText = "**Commands**\n\n" +
 	"- /help — show this help\n" +
 	"- /status — session, workspace, model, and permission status\n" +
+	"- /permission plan|ask — set this session’s permission when idle\n" +
 	"- /models — list configured model profiles\n" +
 	"- /model <name> — use a profile for this session\n" +
 	"- /model auto — restore automatic or default selection\n" +
@@ -46,6 +47,8 @@ func (m *Model) command(text string) tea.Cmd {
 		m.addSystem(helpText)
 	case text == "/status":
 		m.addSystem(m.statusText())
+	case isPermissionCommand(text):
+		m.selectPermission(strings.TrimSpace(strings.TrimPrefix(text, "/permission")))
 	case text == "/models":
 		m.addSystem(m.modelsText())
 	case text == "/model" || strings.HasPrefix(text, "/model "):
@@ -88,6 +91,9 @@ func (m *Model) statusText() string {
 	fmt.Fprintf(&b, "- Session: `%s`\n", terminal.Safe(m.sess.ID()))
 	fmt.Fprintf(&b, "- Workspace: `%s`\n", terminal.Safe(m.root))
 	fmt.Fprintf(&b, "- Permission: `%s`\n", terminal.Safe(m.permission))
+	if m.planLocked {
+		b.WriteString("- Permission is locked by --plan for this invocation\n")
+	}
 	switch {
 	case m.manualProfile != "":
 		fmt.Fprintf(&b, "- Next selection: manual `%s`\n", terminal.Safe(m.manualProfile))
@@ -103,6 +109,36 @@ func (m *Model) statusText() string {
 		fmt.Fprintf(&b, "- Reason: %s\n", terminal.Safe(m.lastReason))
 	}
 	return b.String()
+}
+
+func isPermissionCommand(text string) bool {
+	return text == "/permission" || strings.HasPrefix(text, "/permission ") || strings.HasPrefix(text, "/permission\t")
+}
+
+func (m *Model) selectPermission(mode string) {
+	if mode == "" {
+		if m.planLocked {
+			m.addSystem("Permission: plan (locked by --plan).")
+		} else {
+			m.addSystem("Permission: " + terminal.Safe(m.permission) + ". Use /permission plan or /permission ask.")
+		}
+		return
+	}
+	if mode != "plan" && mode != "ask" {
+		m.addSystem("Usage: /permission plan|ask")
+		return
+	}
+	if m.busy || m.confirm != nil || len(m.queued) != 0 {
+		m.addSystem("Wait for the current task and queued messages to finish, or cancel them, before changing permissions.")
+		return
+	}
+	if m.planLocked && mode != "plan" {
+		m.addSystem("Permission stays in plan mode because you started Kero with --plan.")
+		return
+	}
+	m.permission, m.runner.Permission = mode, mode
+	m.sessionPermissions[m.sess.ID()] = mode
+	m.addSystem("Permission for this session: " + mode + ". Saved configuration is unchanged.")
 }
 
 func (m *Model) modelsText() string {
@@ -310,6 +346,11 @@ func (m *Model) switchSession(id string) error {
 	old := m.sess
 	m.sess = next
 	m.runner.Session = next
+	mode := m.initialPermission
+	if saved, ok := m.sessionPermissions[id]; ok && !m.planLocked {
+		mode = saved
+	}
+	m.permission, m.runner.Permission = mode, mode
 	m.runner.Workspace = new(tools.Workspace)
 	m.runner.Messages = messages
 	m.contextBytes = historySize(messages)

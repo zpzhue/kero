@@ -124,6 +124,7 @@ func run() error {
 			Messages:   messages,
 			Root:       root,
 			Permission: c.Permission,
+			PlanLocked: opts.plan,
 		})
 	}
 	dir, e := os.UserConfigDir()

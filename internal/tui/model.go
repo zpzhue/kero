@@ -34,6 +34,7 @@ type Options struct {
 	Messages      []provider.Message
 	Root          string
 	Permission    string
+	PlanLocked    bool
 	ManualProfile string
 	LastRequest   string
 	LastReason    string
@@ -41,19 +42,22 @@ type Options struct {
 
 // Model is the Bubble Tea conversation model.
 type Model struct {
-	cfg           *config.Config
-	sess          *session.Session
-	root          string
-	permission    string
-	manualProfile string
-	lastRequest   string
-	lastReason    string
-	runner        *agent.Runner
-	resolver      *modelinfo.Resolver
-	updates       chan struct{}
-	done          chan struct{}
-	turnLimits    modelinfo.Limits
-	turnLabel     string
+	cfg                *config.Config
+	sess               *session.Session
+	root               string
+	permission         string
+	initialPermission  string
+	planLocked         bool
+	sessionPermissions map[string]string
+	manualProfile      string
+	lastRequest        string
+	lastReason         string
+	runner             *agent.Runner
+	resolver           *modelinfo.Resolver
+	updates            chan struct{}
+	done               chan struct{}
+	turnLimits         modelinfo.Limits
+	turnLabel          string
 
 	width  int
 	height int
@@ -113,18 +117,21 @@ func New(opts Options) *Model {
 	spin.Spinner = spinner.Spinner{Frames: []string{"✢", "✳", "✶", "✻", "✽", "·"}, FPS: time.Second / 8}
 
 	m := &Model{
-		cfg:           opts.Config,
-		sess:          opts.Session,
-		root:          opts.Root,
-		permission:    opts.Permission,
-		manualProfile: opts.ManualProfile,
-		lastRequest:   opts.LastRequest,
-		lastReason:    opts.LastReason,
-		input:         input,
-		scroll:        scroll,
-		mouseEnabled:  true,
-		spin:          spin,
-		entries:       historyEntries(opts.Messages),
+		cfg:                opts.Config,
+		sess:               opts.Session,
+		root:               opts.Root,
+		permission:         opts.Permission,
+		initialPermission:  opts.Permission,
+		planLocked:         opts.PlanLocked,
+		sessionPermissions: make(map[string]string),
+		manualProfile:      opts.ManualProfile,
+		lastRequest:        opts.LastRequest,
+		lastReason:         opts.LastReason,
+		input:              input,
+		scroll:             scroll,
+		mouseEnabled:       true,
+		spin:               spin,
+		entries:            historyEntries(opts.Messages),
 		runner: &agent.Runner{
 			Session:    opts.Session,
 			Workspace:  new(tools.Workspace),
@@ -391,6 +398,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.input.Reset()
 		m.layout()
 		if m.busy {
+			if isPermissionCommand(text) {
+				return m, m.submit(text)
+			}
 			m.queued = append(m.queued, text)
 			return m, nil
 		}
@@ -695,7 +705,7 @@ func (m *Model) complete() {
 	if strings.Contains(value, "\n") || !strings.HasPrefix(value, "/") || m.busy {
 		return
 	}
-	for _, command := range terminal.Commands() {
+	for _, command := range tuiCommands() {
 		if strings.HasPrefix(command, value) && command != value {
 			m.input.SetValue(command)
 			m.input.CursorEnd()
