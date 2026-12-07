@@ -94,6 +94,10 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	// A launch-time restriction must not change the stored user config.
+	if opts.plan {
+		c.Permission = "plan"
+	}
 	s, messages, e := session.Open(resume, root)
 	if e != nil {
 		return e
@@ -373,6 +377,7 @@ type startupOptions struct {
 	selectSession bool
 	continueLast  bool
 	version       bool
+	plan          bool
 }
 
 type sessionIDValue struct{ target *string }
@@ -393,6 +398,7 @@ func parseStartupOptions(args []string) (startupOptions, error) {
 	fs.BoolVarP(&opts.selectSession, "select", "r", false, "Interactively select a session in the current workspace")
 	fs.BoolVarP(&opts.continueLast, "continue", "c", false, "Resume the most recently updated session in the current workspace")
 	fs.BoolVarP(&opts.version, "version", "v", false, "Show version")
+	fs.BoolVar(&opts.plan, "plan", false, "Inspect files without allowing edits or shell commands")
 	var help bool
 	fs.BoolVarP(&help, "help", "h", false, "Show help")
 	args, longResume, shortResume, err := normalizeStartupArgs(args)

@@ -56,6 +56,30 @@ func Definitions() []provider.Tool {
 	}
 }
 
+// DefinitionsForMode omits mutating tools from the model's read-only toolset.
+func DefinitionsForMode(mode string) []provider.Tool {
+	definitions := Definitions()
+	if mode != "plan" {
+		return definitions
+	}
+	allowed := definitions[:0]
+	for _, d := range definitions {
+		if planAllows(d.Function.Name) {
+			allowed = append(allowed, d)
+		}
+	}
+	return allowed
+}
+
+func planAllows(name string) bool {
+	switch name {
+	case "list_files", "read_file", "search":
+		return true
+	default:
+		return false
+	}
+}
+
 type arguments struct {
 	Path      string  `json:"path"`
 	Query     string  `json:"query"`
@@ -94,8 +118,11 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 	if err := ctx.Err(); err != nil {
 		return "Error: " + err.Error()
 	}
-	if mode != "ask" && mode != "workspace" && mode != "auto" {
+	if mode != "ask" && mode != "workspace" && mode != "auto" && mode != "plan" {
 		return "Error: invalid permission mode"
+	}
+	if mode == "plan" && !planAllows(call.Function.Name) {
+		return "Error: tool unavailable in read-only plan mode"
 	}
 	var args arguments
 	decoder := json.NewDecoder(strings.NewReader(call.Function.Arguments))
@@ -605,7 +632,7 @@ func diffLines(old, replacement string) string {
 type cappedWriter struct {
 	buf       bytes.Buffer
 	truncated bool
-	output func(string)
+	output    func(string)
 }
 
 func (w *cappedWriter) Write(p []byte) (int, error) {
@@ -663,7 +690,7 @@ func command(ctx context.Context, root, command string, onOutput func(string)) s
 	done := make(chan struct{})
 	type cleanupResult struct {
 		cancelled bool
-		err error
+		err       error
 	}
 	killed := make(chan cleanupResult, 1)
 	go func() {

@@ -78,6 +78,10 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 	}
 
 	prompt := systemPrompt
+	definitions := tools.DefinitionsForMode(r.Permission)
+	if r.Permission == "plan" {
+		prompt += "\n\nThis turn is read-only. Inspect files and propose a plan; do not claim to have modified files or run commands."
+	}
 	project, err := projectInstructions(r.Root)
 	if err != nil {
 		emit(Event{Kind: EventNotice, Text: "Ignored AGENTS.md: " + err.Error()})
@@ -110,7 +114,7 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 				limits.Window = r.Window
 			}
 		}
-		prepared, stats, err := prepareContext(request, tools.Definitions(), Budget(limits))
+		prepared, stats, err := prepareContext(request, definitions, Budget(limits))
 		if err != nil {
 			return err
 		}
@@ -128,7 +132,7 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 		}
 		emit(Event{Kind: EventRequestStart})
 
-		reply, err := r.Client.Chat(ctx, prepared, tools.Definitions(), func(delta string) {
+		reply, err := r.Client.Chat(ctx, prepared, definitions, func(delta string) {
 			emit(Event{Kind: EventDelta, Text: delta})
 		})
 		if err != nil {

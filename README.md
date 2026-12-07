@@ -21,6 +21,7 @@ kero              # start a new session in the current directory
 kero -c           # continue the most recent session
 kero -r           # pick a session from the interactive list
 kero -s <id>      # resume a specific session by ID
+kero --plan       # start a read-only planning session
 kero -v           # print version
 ```
 
@@ -67,6 +68,8 @@ Switch profiles mid-session with `/model <name>` or `/model auto` to restore rou
 | `ask` | confirm each | confirm each |
 | `workspace` | allow within workspace | confirm each |
 | `auto` | allow within workspace | allow automatically |
+
+`kero --plan` overrides the configured mode for this invocation, including when resuming a session. It only exposes list, read and search tools, and the executor rejects any other call. It may still save your conversation; it does not change your saved permission mode.
 
 Commands are not sandboxed. In `auto` mode the model can run arbitrary shell commands; use it only when you trust the model and the workspace. File tools are restricted to the workspace root; commands are not.
 
