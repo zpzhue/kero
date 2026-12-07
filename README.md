@@ -122,6 +122,10 @@ The session title shown in `/sessions` and the picker is set with `/rename` and 
 
 **Note:** session logs and input history may contain source code and other sensitive information.
 
+## Project instructions
+
+Put an `AGENTS.md` in the workspace root to describe conventions, tests, and files to avoid. Kero reads it at the start of each turn, including after resuming a session. Only the root file is supported; it must be a regular UTF-8 file of at most 4 KiB. Nested files and symlinks are not followed. The contents are sent to the selected model, so do not put secrets in it. Project instructions do not change tool permissions.
+
 ## Context and long sessions
 
 The status bar shows an estimated context usage (`used / window`). The estimate is based on UTF-8 byte counts of the session history and excludes the system prompt and tool definitions; it is not the actual token count returned by the API.
