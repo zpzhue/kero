@@ -57,3 +57,7 @@ jobs:
       - name: agent session recovery and verbose tool failures
         shell: bash
         run: go test ./internal/agent -run '^(TestLongToolLoopPreservesSession|TestSendShortensVerboseToolFailure|TestSendShortensSeveralVerboseToolFailures)$' -count=1 -v
+
+      - name: project instructions and read-only planning
+        shell: bash
+        run: go test ./cmd/kero ./internal/agent ./internal/tools -run '^(TestPlanCanResume|TestProjectInstructions.*|TestSendIncludesCurrentProjectInstructions|TestPlanModeBlocksWritesAndCommandsBeforeApproval|TestHeadless.*)$' -count=1 -v

@@ -196,6 +196,10 @@ go test ./internal/agent -run TestLiveCodingLoop -count=1
 
 The test spins up a temporary workspace, asks the model to fix a failing test across two files, and verifies the result.
 
+The live test uses automatic shell execution. Run it only in a disposable environment without unrelated credentials or files. A passing result applies to the tested model and server configuration, not to every OpenAI-compatible endpoint.
+
+For a local endpoint such as Jan Desktop, run the test where that server is reachable. On the host running Jan, its usual base URL is `http://127.0.0.1:1337/v1`; use the server's actual URL and the exact model ID from `/v1/models`. Ordinary CI needs no model credentials and skips the live test.
+
 ## License
 
 MIT. A `LICENSE` file has not yet been added to the repository.
