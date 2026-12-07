@@ -42,11 +42,19 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	if m.confirm != nil {
 		if m.mouseEnabled && !msg.Shift && msg.Action == tea.MouseActionPress {
+			delta := 0
 			switch msg.Button {
 			case tea.MouseButtonWheelUp:
-				m.scrollApproval(-3)
+				delta = -3
 			case tea.MouseButtonWheelDown:
-				m.scrollApproval(3)
+				delta = 3
+			}
+			if delta != 0 {
+				if msg.Y >= 0 && msg.Y < m.scroll.Height {
+					m.scrollBy(delta)
+				} else {
+					m.scrollApproval(delta)
+				}
 			}
 		}
 		return nil

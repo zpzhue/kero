@@ -74,6 +74,13 @@ type Runner struct {
 // confirm must be safe to call from this goroutine; a nil confirm denies
 // operations that require approval.
 func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confirm func(string) bool) error {
+	return r.SendWithApproval(ctx, text, emit, func(req tools.ApprovalRequest) bool {
+		return confirm != nil && confirm(req.Prompt)
+	})
+}
+
+// SendWithApproval exposes the executor-validated scope to interactive clients.
+func (r *Runner) SendWithApproval(ctx context.Context, text string, emit func(Event), confirm func(tools.ApprovalRequest) bool) error {
 	if emit == nil {
 		emit = func(Event) {}
 	}
@@ -165,10 +172,10 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 				outcome.State = tools.CommandNotRun
 			}
 			execStart := time.Now()
-			approve := func(prompt string) bool {
+			approve := func(request tools.ApprovalRequest) bool {
 				ok := false
 				if confirm != nil {
-					ok = confirm(prompt)
+					ok = confirm(request)
 				}
 				execStart = time.Now()
 				return ok
@@ -176,7 +183,7 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 			if ctx.Err() != nil {
 				result = "Cancelled before execution"
 			} else {
-				result, outcome = r.Workspace.ExecuteObserved(ctx, r.Root, r.Permission, call, approve, func(text string) {
+				result, outcome = r.Workspace.ExecuteWithApproval(ctx, r.Root, r.Permission, call, approve, func(text string) {
 					emit(Event{Kind: EventToolOutput, Text: text})
 				})
 			}

@@ -64,7 +64,7 @@ func TestConfirmRequiresExplicitApproval(t *testing.T) {
 	}
 }
 
-func TestApprovalModalPreventsBlindApprovalInSmallTerminal(t *testing.T) {
+func TestApprovalPanelPreventsBlindApprovalInSmallTerminal(t *testing.T) {
 	m := testModel(t)
 	m.width, m.height = 16, 5
 	reply := make(chan bool, 1)

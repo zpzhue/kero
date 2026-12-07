@@ -90,16 +90,19 @@ func TestMouseDragTicksStopAndReverse(t *testing.T) {
 	}
 }
 
-func TestMouseModalResizeAndCancellation(t *testing.T) {
+func TestMouseApprovalPanelResizeAndCancellation(t *testing.T) {
 	m := mouseHistory(t)
 	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonLeft, 1, 2))
 	_, cmd := m.Update(mouseEvent(tea.MouseActionMotion, tea.MouseButtonLeft, 1, 0))
 	m.Update(confirmRequestMsg{prompt: "approve?", reply: make(chan bool, 1)})
 	old := m.scroll.YOffset
 	m.Update(cmd())
-	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonWheelUp, 1, 1))
 	if m.scroll.YOffset != old || m.confirm == nil {
-		t.Fatal("mouse affected transcript or confirmation during modal")
+		t.Fatal("stale drag scrolled the transcript or closed the approval")
+	}
+	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonWheelUp, 1, 1))
+	if m.scroll.YOffset >= old || m.confirm == nil {
+		t.Fatal("wheel above the panel should scroll the transcript without dismissing the approval")
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	m.Update(mouseEvent(tea.MouseActionPress, tea.MouseButtonLeft, 1, 2))

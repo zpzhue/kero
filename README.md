@@ -122,7 +122,9 @@ Each tool call shows a one-line status and a short result preview by default. Pr
 
 ### Approval dialog
 
-Commands and edits that need approval open a centered dialog. The default choice is **Deny**. Use Up/Down or Tab to choose **Allow once** or **Deny**, and Enter to apply the selected choice. Page Up/Page Down, Home/End, or the mouse wheel scroll long commands and diffs. Esc denies; the existing Y/N shortcuts still work. These controls do not change configured permissions.
+Commands and edits that need approval temporarily replace the composer with a panel below the conversation. The default is **Deny**. Use Up/Down or Tab to choose **Allow once**, **Allow for this session**, or **Deny**, then Enter. Page Up/Page Down or Home/End scroll long details; Esc denies and Y still means allow once. The draft is restored afterward.
+
+Session grants are kept only while this session is open in the TUI. A command grant matches the exact command and workspace; a file grant matches the resolved file and operation (create, edit, or batch edit). Switching sessions or exiting clears grants. Grants do not change permission modes, bypass Plan mode, or change what ordinary edits must validate.
 
 ## Sessions
 

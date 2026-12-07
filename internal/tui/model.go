@@ -86,6 +86,7 @@ type Model struct {
 	turnStarted    time.Time
 	cancel         context.CancelFunc
 	confirm        *confirmRequest
+	approvalGrants map[tools.ApprovalScope]struct{}
 	picker         *sessionPicker
 	slash          slashMenu
 	pickerRows     int
@@ -96,10 +97,11 @@ type Model struct {
 }
 
 type confirmRequest struct {
-	prompt        string
-	reply         chan bool
-	offset        int
-	allowSelected bool
+	prompt string
+	reply  chan bool
+	offset int
+	choice approvalChoice
+	scope  tools.ApprovalScope
 }
 
 // New builds the conversation model.
@@ -305,8 +307,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case confirmRequestMsg:
+		if _, ok := m.approvalGrants[msg.scope]; ok {
+			msg.reply <- true
+			return m, nil
+		}
 		m.stopDrag()
-		m.confirm = &confirmRequest{prompt: msg.prompt, reply: msg.reply}
+		m.confirm = &confirmRequest{prompt: msg.prompt, scope: msg.scope, reply: msg.reply}
 		m.layout()
 		return m, nil
 
@@ -570,9 +576,9 @@ func (m *Model) submit(text string) tea.Cmd {
 			m.send(noticeMsg(ev.Text))
 		}
 	}
-	confirm := func(prompt string) bool {
+	confirm := func(request tools.ApprovalRequest) bool {
 		reply := make(chan bool, 1)
-		m.send(confirmRequestMsg{prompt: prompt, reply: reply})
+		m.send(confirmRequestMsg{prompt: request.Prompt, scope: request.Scope, reply: reply})
 		select {
 		case ok := <-reply:
 			return ok
@@ -581,7 +587,7 @@ func (m *Model) submit(text string) tea.Cmd {
 		}
 	}
 	go func() {
-		err := runner.Send(ctx, text, emit, confirm)
+		err := runner.SendWithApproval(ctx, text, emit, confirm)
 		m.send(turnDoneMsg{err: err})
 	}()
 	return m.spin.Tick
@@ -612,18 +618,24 @@ func (m *Model) View() string {
 	}
 	m.layout()
 
-	if m.confirm != nil {
-		return m.confirmView()
+	activity := ""
+	input := ""
+	footer := ""
+	if m.height >= 3 {
+		footer = m.footerView()
 	}
-	activity := m.activityView()
-	input := m.inputView()
-	footer := m.footerView()
+	if m.confirm != nil {
+		input = m.confirmView()
+	} else {
+		input = m.inputView()
+		activity = m.activityView()
+	}
 	used := lipgloss.Height(input) + lipgloss.Height(footer)
 	if activity != "" {
 		used += lipgloss.Height(activity)
 	}
 	menu := ""
-	if m.picker == nil {
+	if m.picker == nil && m.confirm == nil {
 		menu = m.slashMenuView(m.height - used - 1)
 		if menu != "" {
 			used += lipgloss.Height(menu)
@@ -655,7 +667,15 @@ func (m *Model) View() string {
 	if menu != "" {
 		parts = append(parts, menu)
 	}
-	parts = append(parts, input, footer)
+	if input != "" {
+		parts = append(parts, input)
+	}
+	if footer != "" {
+		parts = append(parts, footer)
+	}
+	if m.confirm != nil {
+		return fitLines(strings.Join(parts, "\n"), m.height)
+	}
 	return strings.Join(parts, "\n")
 }
 

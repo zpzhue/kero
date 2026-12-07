@@ -113,25 +113,51 @@ type Workspace struct {
 	snapshots map[string]fileSnapshot
 }
 
+// ApprovalScope identifies exactly what a session grant covers. The target
+// is the original shell text, or the resolved workspace-relative file path.
+type ApprovalScope struct {
+	Operation string
+	Root      string
+	Target    string
+}
+
+// ApprovalRequest is constructed by the executor after validating arguments.
+type ApprovalRequest struct {
+	Prompt string
+	Scope  ApprovalScope
+}
+
+func promptOnly(confirm func(string) bool) func(ApprovalRequest) bool {
+	if confirm == nil {
+		return nil
+	}
+	return func(req ApprovalRequest) bool { return confirm(req.Prompt) }
+}
+
 // Execute runs a tool call using the current file contents for a standalone edit.
 // Use Workspace.Execute to require a prior read and detect changes across calls.
 func Execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool) string {
-	return (*Workspace)(nil).execute(ctx, root, mode, call, confirm, nil, nil)
+	return (*Workspace)(nil).execute(ctx, root, mode, call, promptOnly(confirm), nil, nil)
 }
 
 // Execute runs a tool call with this session's file snapshots. Ask mode confirms
 // edits and commands, workspace mode confirms commands, and auto confirms neither.
 func (w *Workspace) Execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool) string {
-	return w.execute(ctx, root, mode, call, confirm, nil, nil)
+	return w.execute(ctx, root, mode, call, promptOnly(confirm), nil, nil)
 }
 
 // ExecuteStreaming delivers command output as it arrives, in addition to the bounded result.
 func (w *Workspace) ExecuteStreaming(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string)) string {
-	return w.execute(ctx, root, mode, call, confirm, output, nil)
+	return w.execute(ctx, root, mode, call, promptOnly(confirm), output, nil)
 }
 
 // ExecuteObserved preserves ordinary tool output and separately records command execution state.
 func (w *Workspace) ExecuteObserved(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string)) (string, CommandOutcome) {
+	return w.ExecuteWithApproval(ctx, root, mode, call, promptOnly(confirm), output)
+}
+
+// ExecuteWithApproval supplies a structured scope alongside each approval prompt.
+func (w *Workspace) ExecuteWithApproval(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(ApprovalRequest) bool, output func(string)) (string, CommandOutcome) {
 	var outcome CommandOutcome
 	if call.Function.Name == "run_command" {
 		outcome.State = CommandNotRun
@@ -140,7 +166,7 @@ func (w *Workspace) ExecuteObserved(ctx context.Context, root, mode string, call
 	return text, outcome
 }
 
-func (w *Workspace) execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(string) bool, output func(string), outcome *CommandOutcome) string {
+func (w *Workspace) execute(ctx context.Context, root, mode string, call provider.ToolCall, confirm func(ApprovalRequest) bool, output func(string), outcome *CommandOutcome) string {
 	if err := ctx.Err(); err != nil {
 		return "Error: " + err.Error()
 	}
@@ -173,7 +199,10 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		if strings.TrimSpace(args.Command) == "" {
 			return "Error: command is required"
 		}
-		if mode != "auto" && (confirm == nil || !confirm("Run command in "+root+":\n"+args.Command)) {
+		if mode != "auto" && (confirm == nil || !confirm(ApprovalRequest{
+			Prompt: "Run command in " + root + ":\n" + args.Command,
+			Scope:  ApprovalScope{Operation: name, Root: root, Target: args.Command},
+		})) {
 			return "Error: command denied"
 		}
 		return commandObserved(ctx, root, args.Command, output, outcome)
@@ -471,11 +500,11 @@ func search(ctx context.Context, fsroot *os.Root, root, path string, match func(
 	return bounded(out.String())
 }
 
-func (w *Workspace) edit(ctx context.Context, fsroot *os.Root, root, path, requested, old, replacement, mode string, confirm func(string) bool) string {
+func (w *Workspace) edit(ctx context.Context, fsroot *os.Root, root, path, requested, old, replacement, mode string, confirm func(ApprovalRequest) bool) string {
 	return w.editMany(ctx, fsroot, root, path, requested, mode, []textEdit{{Old: &old, New: &replacement}}, false, confirm)
 }
 
-func (w *Workspace) editMany(ctx context.Context, fsroot *os.Root, root, path, requested, mode string, edits []textEdit, batch bool, confirm func(string) bool) string {
+func (w *Workspace) editMany(ctx context.Context, fsroot *os.Root, root, path, requested, mode string, edits []textEdit, batch bool, confirm func(ApprovalRequest) bool) string {
 	original, info, err := readFile(fsroot, root, path)
 	creating := errors.Is(err, os.ErrNotExist)
 	if err != nil && !creating {
@@ -520,7 +549,16 @@ func (w *Workspace) editMany(ctx context.Context, fsroot *os.Root, root, path, r
 		oldLabel = "/dev/null"
 	}
 	preview := "--- " + oldLabel + "\n+++ " + label + "\n" + diff
-	if mode == "ask" && (confirm == nil || !confirm("Apply edit?\n"+preview)) {
+	operation := "edit_file"
+	if creating {
+		operation = "create_file"
+	} else if batch {
+		operation = "edit_file_batch"
+	}
+	if mode == "ask" && (confirm == nil || !confirm(ApprovalRequest{
+		Prompt: "Apply edit?\n" + preview,
+		Scope:  ApprovalScope{Operation: operation, Root: root, Target: label},
+	})) {
 		return "Error: edit denied"
 	}
 	if w != nil {

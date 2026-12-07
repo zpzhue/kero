@@ -56,6 +56,7 @@ type turnLimitsMsg modelinfo.Limits
 
 type confirmRequestMsg struct {
 	prompt string
+	scope  tools.ApprovalScope
 	reply  chan bool
 }
 
