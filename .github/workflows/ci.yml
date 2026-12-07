@@ -60,4 +60,4 @@ jobs:
 
       - name: project instructions and read-only planning
         shell: bash
-        run: go test ./cmd/kero ./internal/agent ./internal/tools -run '^(TestPlanCanResume|TestProjectInstructions.*|TestSendIncludesCurrentProjectInstructions|TestPlanModeBlocksWritesAndCommandsBeforeApproval|TestHeadless.*)$' -count=1 -v
+        run: go test ./cmd/kero ./internal/agent ./internal/tools -run '^(TestPlanCanResume|TestProjectInstructions.*|TestSendIncludesCurrentProjectInstructions|TestPlanModeBlocksWritesAndCommandsBeforeApproval|TestHeadless.*|TestBatchEditIsSingleApprovalAndWrite)$' -count=1 -v

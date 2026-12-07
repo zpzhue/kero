@@ -161,6 +161,7 @@ The default output is text; `jsonl` writes one JSON event per line. Exit status 
 | `search` | Search file contents (plain text or Go regex) |
 | `list_files` | List or match files in the workspace |
 | `edit_file` | Apply a precise replacement to a file read this session |
+| `edit_file_batch` | Apply several exact replacements to one file in one write, with a single preview |
 | `run_command` | Run a shell command (`cmd.exe /C` on Windows, `/bin/sh -c` elsewhere) |
 
 Edits require reading the file first in the current session. Kero checks for external modifications after the read and again before writing; it cannot eliminate all races with concurrent writers.

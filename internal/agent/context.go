@@ -62,7 +62,7 @@ func prepareContext(messages []provider.Message, definitions []provider.Tool, li
 			groups[0] = append(groups[0], fmt.Sprintf("user message %d: %s\n", i+1, encoded))
 		}
 		for _, call := range msg.ToolCalls {
-			if call.Function.Name != "edit_file" && call.Function.Name != "run_command" {
+			if call.Function.Name != "edit_file" && call.Function.Name != "edit_file_batch" && call.Function.Name != "run_command" {
 				continue
 			}
 			var args struct {

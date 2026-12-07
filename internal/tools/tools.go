@@ -52,6 +52,13 @@ func Definitions() []provider.Tool {
 			"regexp": map[string]any{"type": "boolean", "description": "Treat query as a Go regular expression. Defaults to false."},
 		}, "query"),
 		definition("edit_file", "Replace one unique exact occurrence in a workspace file after reading it with read_file, or create a new file using empty old text.", map[string]any{"path": str("Workspace-relative file path."), "old": str("Exact existing text, or empty to create a new file."), "new": str("Replacement text.")}, "path", "old", "new"),
+		definition("edit_file_batch", "Apply several non-overlapping exact replacements to one existing file in a single write. Read the file first; all old strings match the original file.", map[string]any{
+			"path": str("Workspace-relative file path."),
+			"edits": map[string]any{"type": "array", "minItems": 1, "maxItems": maxBatchEdits, "items": map[string]any{
+				"type": "object", "properties": map[string]any{"old": str("Unique non-empty original text."), "new": str("Replacement text.")},
+				"required": []string{"old", "new"}, "additionalProperties": false,
+			}},
+		}, "path", "edits"),
 		definition("run_command", commandDescription, map[string]any{"command": str("Shell command to run.")}, "command"),
 	}
 }
@@ -81,14 +88,15 @@ func planAllows(name string) bool {
 }
 
 type arguments struct {
-	Path      string  `json:"path"`
-	Query     string  `json:"query"`
-	Old       *string `json:"old"`
-	New       *string `json:"new"`
-	Command   string  `json:"command"`
-	StartLine *int    `json:"start_line"`
-	EndLine   *int    `json:"end_line"`
-	Regexp    bool    `json:"regexp"`
+	Path      string     `json:"path"`
+	Query     string     `json:"query"`
+	Edits     []textEdit `json:"edits"`
+	Old       *string    `json:"old"`
+	New       *string    `json:"new"`
+	Command   string     `json:"command"`
+	StartLine *int       `json:"start_line"`
+	EndLine   *int       `json:"end_line"`
+	Regexp    bool       `json:"regexp"`
 }
 
 // Workspace retains file snapshots for one session. Its zero value is ready to use.
@@ -152,10 +160,10 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		}
 		return command(ctx, root, args.Command, output)
 	}
-	if name != "list_files" && name != "read_file" && name != "search" && name != "edit_file" {
+	if name != "list_files" && name != "read_file" && name != "search" && name != "edit_file" && name != "edit_file_batch" {
 		return "Error: unknown tool: " + name
 	}
-	if (name == "read_file" || name == "edit_file") && args.Path == "" {
+	if (name == "read_file" || name == "edit_file" || name == "edit_file_batch") && args.Path == "" {
 		return "Error: path is required"
 	}
 	path, err := workspacePath(root, args.Path)
@@ -186,6 +194,8 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 			match = pattern.Match
 		}
 		return search(ctx, fsroot, root, path, match)
+	case "edit_file_batch":
+		return w.editMany(ctx, fsroot, root, path, args.Path, mode, args.Edits, true, confirm)
 	case "edit_file":
 		if args.Old == nil || args.New == nil {
 			return "Error: old and new are required"
@@ -441,9 +451,10 @@ func search(ctx context.Context, fsroot *os.Root, root, path string, match func(
 }
 
 func (w *Workspace) edit(ctx context.Context, fsroot *os.Root, root, path, requested, old, replacement, mode string, confirm func(string) bool) string {
-	if !utf8.ValidString(replacement) {
-		return "Error: replacement must be UTF-8"
-	}
+	return w.editMany(ctx, fsroot, root, path, requested, mode, []textEdit{{Old: &old, New: &replacement}}, false, confirm)
+}
+
+func (w *Workspace) editMany(ctx context.Context, fsroot *os.Root, root, path, requested, mode string, edits []textEdit, batch bool, confirm func(string) bool) string {
 	original, info, err := readFile(fsroot, root, path)
 	creating := errors.Is(err, os.ErrNotExist)
 	if err != nil && !creating {
@@ -464,23 +475,15 @@ func (w *Workspace) edit(ctx context.Context, fsroot *os.Root, root, path, reque
 			return "Error: read the file with read_file before editing it"
 		}
 	}
-	if creating && old != "" {
-		return "Error: file does not exist; use empty old text to create it"
-	}
-	if !creating && old == "" {
-		return "Error: empty old text can only create a new file"
-	}
 	if !utf8.Valid(original) {
 		return "Error: file is not UTF-8"
 	}
-	newText := []byte(replacement)
-	updated := newText
-	if !creating {
-		oldText := []byte(old)
-		if bytes.Count(original, oldText) != 1 {
-			return "Error: old text must occur exactly once; file was not changed"
-		}
-		updated = bytes.Replace(original, oldText, newText, 1)
+	if creating && batch {
+		return "Error: batch edits require an existing file"
+	}
+	updated, diff, err := prepareEdits(original, edits, creating, batch)
+	if err != nil {
+		return "Error: " + err.Error()
 	}
 	if len(updated) > maxFile {
 		return "Error: edited file exceeds 4 MiB limit"
@@ -495,7 +498,7 @@ func (w *Workspace) edit(ctx context.Context, fsroot *os.Root, root, path, reque
 	if creating {
 		oldLabel = "/dev/null"
 	}
-	preview := "--- " + oldLabel + "\n+++ " + label + "\n" + diffLines(old, replacement)
+	preview := "--- " + oldLabel + "\n+++ " + label + "\n" + diff
 	if mode == "ask" && (confirm == nil || !confirm("Apply edit?\n"+preview)) {
 		return "Error: edit denied"
 	}
