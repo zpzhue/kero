@@ -67,9 +67,12 @@ Switch profiles mid-session with `/model <name>` or `/model auto` to restore rou
 |---|---|---|
 | `ask` | confirm each | confirm each |
 | `workspace` | allow within workspace | confirm each |
+| `plan` | blocked (read-only) | blocked |
 | `auto` | allow within workspace | allow automatically |
 
-`kero --plan` overrides the configured mode for this invocation, including when resuming a session. It only exposes list, read and search tools, and the executor rejects any other call. It may still save your conversation; it does not change your saved permission mode.
+Choose `plan` in `kero config` (Change permission → Save), or set `"permission": "plan"` in the config file, to make read-only mode the default. New configurations still default to `ask`. Plan mode only exposes list, read and search tools, and the executor rejects any other call. It may still save your conversation.
+
+Use `kero --plan` to override the saved permission for this invocation, including when resuming a session, without changing your config.
 
 Commands are not sandboxed. In `auto` mode the model can run arbitrary shell commands; use it only when you trust the model and the workspace. File tools are restricted to the workspace root; commands are not.
 

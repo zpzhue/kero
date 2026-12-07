@@ -70,11 +70,19 @@ func (c Config) Validate() error {
 	if e := c.validateRouting(); e != nil {
 		return e
 	}
-	switch c.Permission {
-	case "ask", "workspace", "auto":
-		return nil
+	if !validPermission(c.Permission) {
+		return errors.New("permission must be ask, workspace, plan, or auto")
 	}
-	return errors.New("permission must be ask, workspace, or auto")
+	return nil
+}
+
+func validPermission(mode string) bool {
+	switch mode {
+	case "ask", "workspace", "plan", "auto":
+		return true
+	default:
+		return false
+	}
 }
 func Save(c Config) error {
 	if e := c.Validate(); e != nil {
@@ -290,12 +298,11 @@ func configurePermission(in *bufio.Reader, current string) (string, error) {
 	if current == "" {
 		current = "ask"
 	}
-	fmt.Println("Permissions: ask confirms edits and commands; workspace allows workspace edits but confirms commands; auto allows both (commands can access outside the workspace).")
-	return askConfig(in, "Permission mode (ask / workspace / auto)", current, false, func(s string) string {
-		switch s {
-		case "ask", "workspace", "auto":
+	fmt.Println("Permissions: ask confirms edits and commands; workspace allows workspace edits but confirms commands; plan blocks edits and commands; auto allows both (commands can access outside the workspace).")
+	return askConfig(in, "Permission mode (ask / workspace / plan / auto)", current, false, func(s string) string {
+		if validPermission(s) {
 			return ""
 		}
-		return "choose ask, workspace or auto"
+		return "choose ask, workspace, plan, or auto"
 	})
 }
