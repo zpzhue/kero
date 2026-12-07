@@ -144,3 +144,82 @@ func TestPrepareRejectsInvalidToolGroups(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareShortensVerboseLatestToolResults(t *testing.T) {
+	messages := []provider.Message{
+		{Role: "user", Content: "Run the checks."},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "first", Type: "function", Function: provider.FunctionCall{Name: "run_command", Arguments: `{"command":"check-one"}`}}}},
+		{Role: "tool", ToolCallID: "first", Content: strings.Repeat("a", 4000) + "\nfatal: first check\nError: exit status 2"},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "second", Type: "function", Function: provider.FunctionCall{Name: "run_command", Arguments: `{"command":"check-two"}`}}}},
+		{Role: "tool", ToolCallID: "second", Content: strings.Repeat("b", 4000) + "\nfatal: second check\nError: exit status 5"},
+	}
+	original := append([]provider.Message(nil), messages...)
+	prepared, stats, err := Prepare(messages, nil, Limits{MaxWindow: 2048})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.ShortenedToolResults != 2 || stats.DroppedMessages != 0 || stats.EstimatedInputTokens > stats.InputTokenBudget {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+	if len(prepared) != len(messages) {
+		t.Fatalf("prepared %d messages, want %d", len(prepared), len(messages))
+	}
+	for i, message := range prepared {
+		if message.Role != original[i].Role || message.ToolCallID != original[i].ToolCallID || !reflect.DeepEqual(message.ToolCalls, original[i].ToolCalls) {
+			t.Fatalf("message %d changed shape: %#v", i, message)
+		}
+	}
+	for index, want := range map[int]string{2: "fatal: first check\nError: exit status 2", 4: "fatal: second check\nError: exit status 5"} {
+		content := prepared[index].Content
+		if !strings.Contains(content, "bytes omitted") || !strings.Contains(content, want) {
+			t.Fatalf("tool result %d lost evidence: %q", index, content)
+		}
+		if len(content) >= len(original[index].Content) {
+			t.Fatalf("tool result %d was not shortened: %d bytes", index, len(content))
+		}
+	}
+	if !reflect.DeepEqual(messages, original) {
+		t.Fatal("Prepare changed the input history")
+	}
+}
+
+func TestPrepareKeepsLatestTurnErrorWhenToolResultCannotBeShortenedEnough(t *testing.T) {
+	messages := []provider.Message{
+		{Role: "user", Content: "go"},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "run", Function: provider.FunctionCall{Name: "run_command", Arguments: `{}`}}}},
+		{Role: "tool", ToolCallID: "run", Content: strings.Repeat("x", 8000) + "\nError: exit status 1"},
+	}
+	got, _, err := Prepare(messages, nil, Limits{MaxWindow: 100})
+	if got != nil || err == nil || !strings.Contains(err.Error(), "latest turn") {
+		t.Fatalf("got messages %#v, error %v", got, err)
+	}
+}
+
+func TestPrepareLeavesNearCapToolResultUnchanged(t *testing.T) {
+	short := strings.Repeat("s", 257)
+	long := strings.Repeat("l", 5000)
+	messages := []provider.Message{
+		{Role: "user", Content: "Run both checks."},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "short", Type: "function", Function: provider.FunctionCall{Name: "run_command", Arguments: `{"command":"one"}`}}}},
+		{Role: "tool", ToolCallID: "short", Content: short},
+		{Role: "assistant", ToolCalls: []provider.ToolCall{{ID: "long", Type: "function", Function: provider.FunctionCall{Name: "run_command", Arguments: `{"command":"two"}`}}}},
+		{Role: "tool", ToolCallID: "long", Content: long},
+	}
+	// Budget only enough for the short result as-is plus the minimum marked excerpt
+	// of the long result. Expanding the short result would not fit.
+	longRetained := shortenedContentLength(long, minToolResultBytes)
+	turnBudget := estimateMessage(messages[0]) + estimateMessage(messages[1]) + estimateMessage(messages[2]) + estimateMessage(messages[3]) + messageOverhead + len("tool") + len("long") + longRetained
+	prepared, stats, err := Prepare(messages, nil, Limits{MaxWindow: requestOverhead + turnBudget})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared[2].Content != short {
+		t.Fatalf("near-cap tool result was changed: %d bytes", len(prepared[2].Content))
+	}
+	if !strings.Contains(prepared[4].Content, "bytes omitted") || len(prepared[4].Content) >= len(long) {
+		t.Fatalf("long tool result was not shortened: %d bytes", len(prepared[4].Content))
+	}
+	if stats.ShortenedToolResults != 1 || stats.EstimatedInputTokens > stats.InputTokenBudget {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+}

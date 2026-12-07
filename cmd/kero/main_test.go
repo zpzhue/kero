@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -201,5 +204,44 @@ func TestStartupCLIWorkspaceAndLatest(t *testing.T) {
 	after, readErr := os.ReadFile(path)
 	if err != nil || readErr != nil || cancelled != "" || !bytes.Equal(before, after) {
 		t.Fatal("cancelled selection changed session history")
+	}
+}
+
+func TestCLIEndsPartialReplyBeforeInterruptionLabel(t *testing.T) {
+	configDir := t.TempDir()
+	switch runtime.GOOS {
+	case "windows":
+		t.Setenv("APPDATA", configDir)
+	case "darwin":
+		t.Setenv("HOME", configDir)
+	default:
+		t.Setenv("XDG_CONFIG_HOME", configDir)
+	}
+	t.Setenv("KERO_CLI_TEST_HELPER", "1")
+	t.Setenv("TERM", "dumb")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"+
+			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	err := config.Save(config.Config{
+		DefaultProfile: "fake",
+		Profiles:       map[string]config.Profile{"fake": {BaseURL: server.URL + "/v1", Model: "test-model", ContextTokens: 8000}},
+		Permission:     "auto",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCLIHelper$", "--")
+	cmd.Dir = root
+	cmd.Stdin = strings.NewReader("hello\n/exit\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "partial\n(Reply interrupted)") {
+		t.Fatalf("interruption label did not start after the partial reply:\n%s", out)
 	}
 }

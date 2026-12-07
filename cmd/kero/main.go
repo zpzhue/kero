@@ -346,6 +346,9 @@ func run() error {
 		stop()
 		if e != nil {
 			if streamed {
+				// Finish the partial reply (pending rune and open line) before
+				// the interruption label, so the label starts on its own line.
+				renderer.EndReply()
 				fmt.Println("(Reply interrupted)")
 			}
 			if errors.Is(e, context.Canceled) {

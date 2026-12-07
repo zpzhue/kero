@@ -151,6 +151,15 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 			}
 			if choice.FinishReason != nil {
 				finished = true
+				// Surface an incomplete finish immediately: a later frame with
+				// "stop" or an empty reason must not make this reply look
+				// complete. Callers persist returned text as a whole reply.
+				switch *choice.FinishReason {
+				case "length":
+					return errors.New("chat stream reached the output limit before the reply completed; partial text and tool calls were discarded")
+				case "content_filter":
+					return errors.New("chat stream was stopped by content filtering before the reply completed; partial text and tool calls were discarded")
+				}
 			}
 		}
 		return nil
@@ -206,7 +215,23 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 	}
 	sort.Ints(indices)
 	for _, index := range indices {
-		result.ToolCalls = append(result.ToolCalls, *calls[index])
+		call := calls[index]
+		if strings.TrimSpace(call.ID) == "" {
+			return Message{}, errors.New("chat stream ended with an incomplete tool call: missing call ID")
+		}
+		if strings.TrimSpace(call.Function.Name) == "" {
+			return Message{}, errors.New("chat stream ended with an incomplete tool call: missing function name")
+		}
+		// Some compatible servers omit finish_reason or terminate with
+		// [DONE], so validate the assembled arguments themselves. JSON
+		// whitespace is ASCII-only: trim exactly those bytes and validate the
+		// raw bytes that will be returned, not a Unicode-trimmed copy.
+		raw := call.Function.Arguments
+		args := strings.Trim(raw, " \t\r\n")
+		if args == "" || args[0] != '{' || !json.Valid([]byte(raw)) {
+			return Message{}, fmt.Errorf("chat stream ended with an incomplete tool call %q: arguments must be a JSON object", call.Function.Name)
+		}
+		result.ToolCalls = append(result.ToolCalls, *call)
 	}
 	return result, nil
 }

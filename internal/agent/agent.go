@@ -105,6 +105,9 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 		if err != nil {
 			return err
 		}
+		if stats.ShortenedToolResults > 0 {
+			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Shortened %d verbose tool result(s) in the model request to fit the context window. Saved history is unchanged; omitted output is not sent to the model.", stats.ShortenedToolResults)})
+		}
 		if stats.DroppedMessages > 0 {
 			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Omitted %d earlier messages from the model request. Saved history is unchanged; retained historical excerpts are incomplete and may omit constraints, edits, and test results.", stats.DroppedMessages)})
 			for _, item := range prepared {

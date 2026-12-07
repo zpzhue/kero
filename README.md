@@ -126,7 +126,7 @@ The session title shown in `/sessions` and the picker is set with `/rename` and 
 
 The status bar shows an estimated context usage (`used / window`). The estimate is based on UTF-8 byte counts of the session history and excludes the system prompt and tool definitions; it is not the actual token count returned by the API.
 
-When the history exceeds the request budget, Kero drops the oldest complete turns. Where budget allows, it appends a limited verbatim excerpt of earlier messages as a summary, labelled with its source and truncation point. The excerpt cannot guarantee that all constraints, file edits, or test results are preserved; restate critical requirements when continuing a long session.
+When the history exceeds the request budget, Kero drops the oldest complete turns. Where budget allows, it appends a limited verbatim excerpt of earlier messages as a summary, labelled with its source and truncation point. The excerpt cannot guarantee that all constraints, file edits, or test results are preserved; restate critical requirements when continuing a long session. Verbose tool results in the latest turn are shortened only in the outbound request when that turn would otherwise exceed the budget, keeping head and tail evidence with an explicit omission marker while the saved session history stays unchanged.
 
 Long tasks continue automatically. Progress is reported every 32 model requests. A task pauses (with a prompt to continue) if four consecutive tool call rounds produce identical calls and results, or if a single round reaches 256 model requests.
 

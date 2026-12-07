@@ -23,7 +23,7 @@ func prepareContext(messages []provider.Message, definitions []provider.Tool, li
 	smaller := limits
 	smaller.MaxWindow -= reserve
 	kept, smallerStats, err := contextbudget.Prepare(messages, definitions, smaller)
-	if err != nil {
+	if err != nil || !sameLatestToolResults(prepared, kept) {
 		return prepared, stats, nil
 	}
 	var omitted []provider.Message
@@ -120,4 +120,38 @@ func prepareContext(messages []provider.Message, definitions []provider.Tool, li
 	smallerStats.EstimatedInputTokens += len(b.String()) + len("user") + 8
 	smallerStats.InputTokenBudget = stats.InputTokenBudget
 	return withMemory, smallerStats, nil
+}
+
+// sameLatestToolResults reports whether the excerpt pass preserved the latest
+// turn's tool result contents chosen under the full request budget. A different
+// representation means the smaller budget would have shortened otherwise-kept
+// current output, so the optional historical excerpt is skipped instead.
+func sameLatestToolResults(prepared, kept []provider.Message) bool {
+	left, right := latestToolContents(prepared), latestToolContents(kept)
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func latestToolContents(messages []provider.Message) []string {
+	start := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			start = i
+			break
+		}
+	}
+	var contents []string
+	for _, message := range messages[start:] {
+		if message.Role == "tool" {
+			contents = append(contents, message.Content)
+		}
+	}
+	return contents
 }

@@ -27,8 +27,14 @@ func TestLargeEditApprovalIsCompleteAndDenialDoesNotWrite(t *testing.T) {
 func TestCommandStreamsBeforeCancellation(t *testing.T) {
 	root := t.TempDir()
 	marker := filepath.Join(root, "leaked.txt")
-	command := "printf READY; sleep 2; printf leaked > '" + marker + "'"
-	if runtime.GOOS == "windows" { command = `powershell -NoProfile -Command "[Console]::Write('READY'); Start-Sleep -Seconds 2; Set-Content -Path '` + strings.ReplaceAll(marker, "'", "''") + `' -Value leaked"` }
+	var command string
+	if runtime.GOOS == "windows" {
+		command = `powershell -NoProfile -Command "[Console]::Write('READY'); Start-Sleep -Seconds 2; Set-Content -Path '` + strings.ReplaceAll(marker, "'", "''") + `' -Value leaked"`
+	} else {
+		// Readiness and the marker both come from the background subshell, so a
+		// descendant that escapes cancellation leaks the marker itself.
+		command = "( printf READY; sleep 2; printf leaked > '" + strings.ReplaceAll(marker, "'", `'\''`) + "' ) & wait"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	got := make(chan string, 8)
