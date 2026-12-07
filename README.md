@@ -148,6 +148,10 @@ When input or output is redirected, or `TERM=dumb` is set, Kero uses plain-text 
 
 Full tool output can be read by resuming the session in an interactive terminal and pressing Ctrl+O.
 
+## Model self-check
+
+Run `kero doctor --profile fast` (omit the profile flag to use the default). It checks the model listing, streaming and one synthetic tool call without reading your workspace or executing tools. A missing model-list endpoint is a warning if direct requests work. The two small prompts are sent to your configured provider and may count toward its usage.
+
 ## Non-interactive runs
 
 With a profile already configured, run a single read-only task without opening the TUI or answering prompts:

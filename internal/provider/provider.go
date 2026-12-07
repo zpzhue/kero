@@ -43,9 +43,21 @@ type ToolDefinition struct {
 }
 
 type Client struct {
-	BaseURL string
-	APIKey  string
-	Model   string
+	BaseURL    string
+	APIKey     string
+	Model      string
+	HTTPClient *http.Client
+}
+
+// StatusError records an HTTP rejection separately from stream failures.
+type StatusError struct {
+	Code   int
+	Status string
+	Detail string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("chat request returned %s: %s", e.Status, e.Detail)
 }
 
 // Chat streams an assistant response and calls onText for each text fragment.
@@ -70,7 +82,11 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	httpClient := c.HTTPClient
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return result, fmt.Errorf("chat request: %w", err)
 	}
@@ -80,7 +96,7 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 		if readErr != nil {
 			return result, fmt.Errorf("chat request returned %s: %w", resp.Status, readErr)
 		}
-		return result, fmt.Errorf("chat request returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
+		return result, &StatusError{Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(data))}
 	}
 
 	result.Role = "assistant"

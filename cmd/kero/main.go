@@ -33,6 +33,11 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return runDoctor(ctx, os.Args[2:], os.Stdout)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "run" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
@@ -406,7 +411,7 @@ func parseStartupOptions(args []string) (startupOptions, error) {
 	fs := pflag.NewFlagSet("kero", pflag.ContinueOnError)
 	fs.SetInterspersed(false)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: kero [options]\n       kero config [path]\n       kero run [options] \"prompt\"\n\nOptions:")
+		fmt.Fprintln(fs.Output(), "Usage: kero [options]\n       kero config [path]\n       kero doctor [options]\n       kero run [options] \"prompt\"\n\nOptions:")
 		fs.PrintDefaults()
 	}
 	fs.VarP(sessionIDValue{target: &opts.resume}, "resume", "s", "Resume the specified session")
