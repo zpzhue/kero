@@ -36,19 +36,50 @@ func TestInputHeightTracksWrappedContent(t *testing.T) {
 func TestConfirmRequiresExplicitApproval(t *testing.T) {
 	m := testModel(t)
 	reply := make(chan bool, 1)
-	m.confirm = &confirmRequest{prompt: "Run command?", reply: reply}
+	m.Update(confirmRequestMsg{prompt: "Run command?", reply: reply})
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if <-reply || m.confirm != nil {
+		t.Fatal("default Enter must deny and close the confirmation")
+	}
+
+	m.Update(confirmRequestMsg{prompt: "Run command?", reply: reply})
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	if !strings.Contains(ansi.Strip(m.View()), "› Allow once") {
+		t.Fatal("Up did not select Allow once")
+	}
 	select {
 	case <-reply:
-		t.Fatal("enter must not approve a pending command")
+		t.Fatal("moving the focus must not approve")
 	default:
 	}
-	if m.confirm == nil {
-		t.Fatal("enter dismissed the confirmation")
-	}
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if !<-reply {
-		t.Fatal("y did not approve the command")
+		t.Fatal("Enter did not confirm the explicitly selected action")
+	}
+
+	m.Update(confirmRequestMsg{prompt: "Run command?", reply: reply})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if <-reply {
+		t.Fatal("approval must not be sticky")
+	}
+}
+
+func TestApprovalModalPreventsBlindApprovalInSmallTerminal(t *testing.T) {
+	m := testModel(t)
+	m.width, m.height = 16, 5
+	reply := make(chan bool, 1)
+	m.Update(confirmRequestMsg{prompt: "Run command?", reply: reply})
+	m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	select {
+	case <-reply:
+		t.Fatal("small window cannot safely approve")
+	default:
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if <-reply {
+		t.Fatal("escape must deny")
 	}
 }
 

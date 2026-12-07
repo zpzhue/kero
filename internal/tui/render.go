@@ -137,19 +137,88 @@ func (m *Model) finishTool(ev agent.Event) {
 
 func (m *Model) content() string {
 	var b strings.Builder
-	for i := range m.entries {
-		if view := m.entryView(i); view != "" {
-			if b.Len() > 0 {
-				if i > 0 && m.entries[i].kind == entryTool && m.entries[i-1].kind == entryTool {
-					b.WriteString("\n")
-				} else {
-					b.WriteString("\n\n")
-				}
-			}
-			b.WriteString(view)
+	previousTool := false
+	write := func(view string, isTool bool) {
+		if view == "" {
+			return
 		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+			if !previousTool || !isTool {
+				b.WriteByte('\n')
+			}
+		}
+		b.WriteString(view)
+		previousTool = isTool
+	}
+	for i := 0; i < len(m.entries); {
+		e := m.entries[i]
+		if !m.expandTools && e.kind == entryTool && !e.running {
+			end := i + 1
+			for end < len(m.entries) && m.entries[end].kind == entryTool && !m.entries[end].running {
+				end++
+			}
+			write(m.toolSummary(m.entries[i:end]), true)
+			i = end
+			continue
+		}
+		write(m.entryView(i), e.kind == entryTool)
+		i++
 	}
 	return b.String()
+}
+
+func (m *Model) toolSummary(group []entry) string {
+	counts := make(map[string]int)
+	var names []string
+	var failed, canceled, skipped int
+	for _, e := range group {
+		switch {
+		case e.outcome.State == tools.CommandFailed:
+			failed++
+		case e.outcome.State == tools.CommandCanceled:
+			canceled++
+		case e.outcome.State == tools.CommandNotRun:
+			skipped++
+		case e.outcome.State == "" && e.failed:
+			failed++
+		}
+		name := e.tool
+		switch name {
+		case "read_file":
+			name = "read"
+		case "list_files":
+			name = "list"
+		case "run_command":
+			name = "command"
+		case "edit_file", "edit_file_batch":
+			name = "edit"
+		case "preview_multi_file_edit":
+			name = "preview"
+		case "":
+			name = "other"
+		}
+		if counts[name] == 0 {
+			names = append(names, name)
+		}
+		counts[name]++
+	}
+	label, prefix := fmt.Sprintf("Tools · %d", len(group)), dimStyle.Render("▸")
+	if failed > 0 {
+		prefix = failStyle.Render("!")
+		label += failStyle.Render(fmt.Sprintf(" · %d failed", failed))
+	}
+	if canceled > 0 {
+		label += fmt.Sprintf(" · %d canceled", canceled)
+	}
+	if skipped > 0 {
+		label += fmt.Sprintf(" · %d not run", skipped)
+	}
+	label += dimStyle.Render(" · Ctrl+O")
+	for _, name := range names {
+		label += dimStyle.Render(fmt.Sprintf(" · %s %d", terminal.Safe(name), counts[name]))
+	}
+	return ansi.Truncate(prefix+" "+label, max(1, m.width), "…")
 }
 
 func (m *Model) entryView(index int) string {
@@ -353,23 +422,6 @@ func (m *Model) markdown(s string) string {
 	}
 	out = m.restoreTables(out, tables, width)
 	return ansi.Hardwrap(strings.Trim(out, "\n"), width, true)
-}
-
-// confirmView renders the approval dialog for a pending tool operation.
-func (m *Model) confirmView() string {
-	width := max(1, m.width-6)
-	lines := strings.Split(ansi.Hardwrap(terminal.Safe(m.confirm.prompt), width, true), "\n")
-	height := max(1, m.height-10)
-	offset := min(m.confirm.offset, max(0, len(lines)-height))
-	m.confirm.offset = offset
-	body := strings.Join(lines[offset:min(len(lines), offset+height)], "\n")
-	body += fmt.Sprintf("\n%d-%d/%d  ↑/↓ PgUp/PgDn scroll\ny allow  ·  n/Esc deny", offset+1, min(len(lines), offset+height), len(lines))
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("214")).
-		Padding(0, 1).
-		Width(width).
-		Render(body)
 }
 
 // welcomeView renders the empty-session screen, centered in the transcript area.

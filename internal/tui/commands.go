@@ -35,7 +35,7 @@ const helpText = "**Commands**\n\n" +
 	"- Esc interrupt a reply, clear the input, or decline a prompt\n" +
 	"- PgUp / PgDn scroll the conversation\n" +
 	"- Ctrl+G enable or disable mouse scrolling (default on)\n" +
-	"- Approval: ↑/↓ or PgUp/PgDn scroll, y approve, n/Esc deny\n" +
+	"- Approval: ↑/↓ choose, Enter confirm, PgUp/PgDn view details; Esc denies\n" +
 	"- Ctrl+C cancel a reply and its queue, or clear the input\n" +
 	"- Ctrl+D twice within 2 seconds exit when idle with no draft\n"
 

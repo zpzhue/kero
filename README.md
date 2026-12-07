@@ -93,7 +93,7 @@ Kero opens a full-screen TUI in an interactive terminal. The conversation is Mar
 | Ctrl+C | Cancel reply and clear queue, or clear input |
 | Ctrl+D Ctrl+D | Quit (two presses within ~2 s) |
 | PgUp / PgDn | Scroll conversation |
-| Ctrl+O | Expand or collapse tool output |
+| Ctrl+O | Expand or collapse completed tool groups and their full records |
 | Ctrl+G | Toggle mouse capture |
 
 ### Mouse
@@ -119,6 +119,10 @@ When capture is on, the terminal's native text selection may be suppressed depen
 ### Tool output
 
 Each tool call shows a one-line status and a short result preview by default. Press Ctrl+O to expand the full command and output; press again to collapse. Failed or rejected calls are marked. File edits display a red/green diff.
+
+### Approval dialog
+
+Commands and edits that need approval open a centered dialog. The default choice is **Deny**. Use Up/Down or Tab to choose **Allow once** or **Deny**, and Enter to apply the selected choice. Page Up/Page Down, Home/End, or the mouse wheel scroll long commands and diffs. Esc denies; the existing Y/N shortcuts still work. These controls do not change configured permissions.
 
 ## Sessions
 

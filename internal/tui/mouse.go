@@ -40,7 +40,18 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		m.stopDrag()
 		return nil
 	}
-	if !m.mouseEnabled || m.confirm != nil || m.picker != nil || msg.Shift {
+	if m.confirm != nil {
+		if m.mouseEnabled && !msg.Shift && msg.Action == tea.MouseActionPress {
+			switch msg.Button {
+			case tea.MouseButtonWheelUp:
+				m.scrollApproval(-3)
+			case tea.MouseButtonWheelDown:
+				m.scrollApproval(3)
+			}
+		}
+		return nil
+	}
+	if !m.mouseEnabled || m.picker != nil || msg.Shift {
 		m.stopDrag()
 		return nil
 	}

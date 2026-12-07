@@ -65,4 +65,4 @@ jobs:
 
       - name: TUI permission switching
         shell: bash
-        run: go test ./internal/tui -run '^TestPermissionSwitch' -count=1 -v
+        run: go test ./internal/tui -run '^(TestPermissionSwitch.*|TestApproval.*|TestConfirm.*|TestConsecutiveTools.*|TestStreamingToolFailure.*)$' -count=1 -v

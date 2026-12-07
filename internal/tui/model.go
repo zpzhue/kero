@@ -96,9 +96,10 @@ type Model struct {
 }
 
 type confirmRequest struct {
-	prompt string
-	reply  chan bool
-	offset int
+	prompt        string
+	reply         chan bool
+	offset        int
+	allowSelected bool
 }
 
 // New builds the conversation model.
@@ -340,20 +341,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.stopDrag()
 	}
 	if m.confirm != nil {
-		switch msg.String() {
-		case "y", "Y":
-			m.answerConfirm(true)
-		case "n", "N", "esc", "ctrl+c":
-			m.answerConfirm(false)
-		case "up", "k":
-			m.confirm.offset = max(0, m.confirm.offset-1)
-		case "down", "j":
-			m.confirm.offset++
-		case "pgup":
-			m.confirm.offset = max(0, m.confirm.offset-max(1, m.height-10))
-		case "pgdown":
-			m.confirm.offset += max(1, m.height-10)
-		}
+		m.handleApprovalKey(msg)
 		return m, nil
 	}
 	if m.picker != nil {
@@ -624,22 +612,18 @@ func (m *Model) View() string {
 	}
 	m.layout()
 
+	if m.confirm != nil {
+		return m.confirmView()
+	}
 	activity := m.activityView()
 	input := m.inputView()
 	footer := m.footerView()
-	overlay := ""
-	if m.confirm != nil {
-		overlay = m.confirmView()
-	}
 	used := lipgloss.Height(input) + lipgloss.Height(footer)
 	if activity != "" {
 		used += lipgloss.Height(activity)
 	}
-	if overlay != "" {
-		used += lipgloss.Height(overlay)
-	}
 	menu := ""
-	if overlay == "" && m.picker == nil {
+	if m.picker == nil {
 		menu = m.slashMenuView(m.height - used - 1)
 		if menu != "" {
 			used += lipgloss.Height(menu)
@@ -655,9 +639,9 @@ func (m *Model) View() string {
 	}
 
 	var body string
-	if m.picker != nil && m.confirm == nil {
+	if m.picker != nil {
 		body = m.pickerView(height)
-	} else if len(m.entries) == 0 && !m.busy && m.confirm == nil {
+	} else if len(m.entries) == 0 && !m.busy {
 		body = m.welcomeView(height)
 	} else {
 		m.ensureRendered()
@@ -667,9 +651,6 @@ func (m *Model) View() string {
 	parts := []string{body}
 	if activity != "" {
 		parts = append(parts, activity)
-	}
-	if overlay != "" {
-		parts = append(parts, overlay)
 	}
 	if menu != "" {
 		parts = append(parts, menu)

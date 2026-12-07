@@ -53,7 +53,7 @@ func TestViewUsesEnglishChromeAndMarkdown(t *testing.T) {
 		{kind: entryTool, tool: "run_command", command: "go test ./...", text: "ok", toolIndex: 1, toolCount: 1},
 	}
 	view := m.View()
-	for _, want := range []string{"You", "Assistant", "run_command", "go test ./...", "Answer", "test-model", "ask"} {
+	for _, want := range []string{"You", "Assistant", "Tools · 1", "command 1", "Answer", "test-model", "ask"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("view missing %q:\n%s", want, view)
 		}
@@ -128,7 +128,7 @@ func TestConfirmViewShowsPromptAndEnglishKeys(t *testing.T) {
 	m := testModel(t)
 	m.confirm = &confirmRequest{prompt: "Run command in C:\\work:\ngo test ./...", reply: make(chan bool, 1)}
 	view := m.View()
-	for _, want := range []string{"Run command in", "go test ./...", "y allow", "n/Esc deny"} {
+	for _, want := range []string{"Approve command?", "Run command in", "go test ./...", "Allow once", "› Deny", "↑/↓ · Enter · Esc"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("confirm view missing %q:\n%s", want, view)
 		}
@@ -244,10 +244,10 @@ func TestConsecutiveToolsStayCompactAndKeepFailureDetails(t *testing.T) {
 		{kind: entryTool, tool: "read_file", text: "Error: missing\nmore detail", failed: true},
 	}
 	compact := m.content()
-	if strings.Contains(compact, "second") || !strings.Contains(compact, "failed") || !strings.Contains(compact, "Ctrl+O") {
+	if strings.Contains(compact, "first") || strings.Contains(compact, "second") || !strings.Contains(compact, "Tools · 2") || !strings.Contains(compact, "1 failed") || !strings.Contains(compact, "Ctrl+O") {
 		t.Fatalf("compact output lost status or preview: %s", compact)
 	}
-	if strings.Contains(compact, "\n\n") {
+	if strings.Contains(compact, "\n") {
 		t.Fatalf("consecutive tool output has a blank separator: %s", compact)
 	}
 	m.expandTools = true
