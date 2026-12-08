@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -345,5 +346,14 @@ func TestSessionPickerCentersWithoutCoveringDraft(t *testing.T) {
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	if m.picker != nil || m.input.Value() != "draft text" {
 		t.Fatal("cancelling picker changed the draft")
+	}
+}
+
+func TestWrappedCancellationIsNotAnErrorBanner(t *testing.T) {
+	if !errorsIsCanceled(errors.Join(errors.New("request failed"), context.Canceled)) {
+		t.Fatal("wrapped cancellation was reported as a provider failure")
+	}
+	if errorsIsCanceled(context.DeadlineExceeded) {
+		t.Fatal("timeout was misreported as user cancellation")
 	}
 }

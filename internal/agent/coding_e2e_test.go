@@ -204,6 +204,9 @@ func runCodingCase(t *testing.T, fixture codingCase, client provider.Client) {
 		}
 	}, approve)
 	add(r)
+	if err != nil && !(fixture.resume && interrupted && errors.Is(err, context.Canceled)) {
+		t.Fatal(codingFailure("initial turn", err))
+	}
 	if fixture.resume {
 		if !interrupted || !errors.Is(err, context.Canceled) || changedOnDisk(fixture.changed[1]) {
 			t.Fatal("did not interrupt cleanly after the first edit")
@@ -231,14 +234,13 @@ func runCodingCase(t *testing.T, fixture codingCase, client provider.Client) {
 			return approve(req)
 		})
 		add(r)
+		if err != nil {
+			t.Fatal(codingFailure("resumed turn", err))
+		}
 		after, readErr := os.ReadFile(filepath.Join(root, fixture.changed[0]))
 		if readErr != nil || string(before) != string(after) || r.Session.Task().ID != saved.ID {
 			t.Fatal("resume changed the first edit or lost the task identity")
 		}
-	}
-	if err != nil {
-		// Provider errors may include arbitrary endpoint response bodies. Don't copy them into benchmark logs.
-		t.Fatalf("coding loop did not finish (%T; timeout=%t)", err, errors.Is(err, context.DeadlineExceeded))
 	}
 	if failed == nil || failed.State != tools.CommandFailed || initialChecks != 1 || passed == nil || passed.State != tools.CommandPassed || finalChecks == 0 || r.Session.Task().Status != "finished" {
 		t.Fatal("need one observed initial failure, a successful post-edit test, and a finished task")
@@ -275,6 +277,21 @@ func TestInterfaceContract(t *testing.T) {
 	cmd.Dir = root
 	if _, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("independent go test failed (%T)", err)
+	}
+}
+
+// Preserve phase and safe HTTP status without printing request/response data.
+func codingFailure(phase string, err error) string {
+	var status *provider.StatusError
+	switch {
+	case errors.As(err, &status):
+		return phase + ": " + status.Error()
+	case errors.Is(err, context.DeadlineExceeded):
+		return phase + ": timed out"
+	case errors.Is(err, context.Canceled):
+		return phase + ": canceled"
+	default:
+		return fmt.Sprintf("%s: execution failed (%T)", phase, err)
 	}
 }
 
@@ -360,5 +377,12 @@ func TestCodingRegressionHarness(t *testing.T) {
 			defer server.Close()
 			runCodingCase(t, fixture, provider.Client{BaseURL: server.URL, Model: "offline-mock"})
 		})
+	}
+}
+
+func TestCodingFailureReportsPhaseAndSafeHTTPStatus(t *testing.T) {
+	got := codingFailure("initial turn", fmt.Errorf("private response: %w", &provider.StatusError{Code: 429}))
+	if !strings.Contains(got, "initial turn") || !strings.Contains(got, "HTTP 429") || strings.Contains(got, "private response") {
+		t.Fatalf("wrong failure summary: %q", got)
 	}
 }

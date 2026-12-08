@@ -336,6 +336,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case msg.err == nil:
 		case errorsIsCanceled(msg.err):
 			m.addSystem("Reply cancelled.")
+		case errors.Is(msg.err, context.DeadlineExceeded):
+			m.addSystem("Model request timed out.")
 		default:
 			m.addSystem("Error: " + msg.err.Error())
 		}
@@ -632,7 +634,7 @@ func (m *Model) drainQueue() tea.Cmd {
 }
 
 func errorsIsCanceled(err error) bool {
-	return err == context.Canceled || err == context.DeadlineExceeded
+	return errors.Is(err, context.Canceled)
 }
 
 // View renders the screen. It is called after every Update.

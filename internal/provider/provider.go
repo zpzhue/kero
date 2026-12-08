@@ -4,11 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -48,17 +49,40 @@ type Client struct {
 	Model        string
 	HTTPClient   *http.Client
 	NonStreaming bool
+	// SessionID is an opaque conversation identifier, sent only to OpenCode Go.
+	SessionID string
 }
 
 // StatusError records an HTTP rejection separately from stream failures.
-type StatusError struct {
-	Code   int
-	Status string
-	Detail string
-}
+type StatusError struct{ Code int }
 
 func (e *StatusError) Error() string {
-	return fmt.Sprintf("chat request returned %s: %s", e.Status, e.Detail)
+	prefix := fmt.Sprintf("model endpoint returned HTTP %d", e.Code)
+	switch e.Code {
+	case http.StatusBadRequest:
+		return prefix + ": check model settings and request compatibility"
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return prefix + ": check API key and model access"
+	case http.StatusNotFound:
+		return prefix + ": check base URL and model ID"
+	case http.StatusTooManyRequests:
+		return prefix + ": rate limited"
+	default:
+		return prefix
+	}
+}
+
+func isOpenCodeGo(u *url.URL) bool {
+	if u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "opencode.ai") || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
+	}
+	// Match only the official Go chat routes, not Console or a custom proxy.
+	switch u.EscapedPath() {
+	case "/inference/go/openai/v1/chat/completions", "/inference/go/v1/chat/completions", "/zen/go/v1/chat/completions":
+		return true
+	default:
+		return false
+	}
 }
 
 // Chat streams an assistant response and calls onText for each text fragment.
@@ -79,6 +103,15 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 		return result, fmt.Errorf("create chat request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Kero")
+	isGo := isOpenCodeGo(req.URL)
+	if isGo {
+		id := c.SessionID
+		if id == "" {
+			id = rand.Text()
+		}
+		req.Header.Set("x-opencode-session", id)
+	}
 	if c.NonStreaming {
 		req.Header.Set("Accept", "application/json")
 	} else {
@@ -91,17 +124,20 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
+	if isGo {
+		// Never forward a Go conversation identifier (or credentials) via redirects.
+		restricted := *httpClient
+		restricted.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		httpClient = &restricted
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return result, fmt.Errorf("chat request: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		if readErr != nil {
-			return result, fmt.Errorf("chat request returned %s: %w", resp.Status, readErr)
-		}
-		return result, &StatusError{Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(data))}
+		// Status and local advice are enough; never echo an arbitrary error body.
+		return result, &StatusError{Code: resp.StatusCode}
 	}
 
 	if c.NonStreaming {
@@ -129,7 +165,7 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 			return nil
 		}
 		if kind == "error" {
-			return fmt.Errorf("chat stream error: %s", data)
+			return errors.New("chat stream error returned by the provider")
 		}
 		var chunk struct {
 			Error   json.RawMessage `json:"error"`
@@ -151,7 +187,7 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 			return fmt.Errorf("decode chat stream: %w", err)
 		}
 		if len(chunk.Error) != 0 && string(chunk.Error) != "null" {
-			return fmt.Errorf("chat stream error: %s", chunk.Error)
+			return errors.New("chat stream error returned by the provider")
 		}
 		for _, choice := range chunk.Choices {
 			if choice.Index != 0 {
@@ -169,8 +205,17 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 					call = &ToolCall{}
 					calls[fragment.Index] = call
 				}
-				call.ID += fragment.ID
-				call.Type += fragment.Type
+				// ID may be fragmented, or the gateway may repeat the entire ID.
+				if fragment.ID != call.ID {
+					call.ID += fragment.ID
+				}
+				// Type is categorical metadata, not a streamed string.
+				if fragment.Type != "" {
+					if fragment.Type != "function" {
+						return errors.New("chat stream contained an unsupported tool call type")
+					}
+					call.Type = fragment.Type
+				}
 				call.Function.Name += fragment.Function.Name
 				call.Function.Arguments += fragment.Function.Arguments
 			}

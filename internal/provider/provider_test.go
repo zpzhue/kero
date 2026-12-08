@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -85,8 +86,9 @@ func TestChatReportsHTTPStatusError(t *testing.T) {
 	defer server.Close()
 	c := Client{BaseURL: server.URL + "/v1", Model: "test"}
 	_, err := c.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "401 Unauthorized") || !strings.Contains(err.Error(), "invalid api key") {
-		t.Fatalf("Chat() error = %v, want status and body", err)
+	var status *StatusError
+	if !errors.As(err, &status) || status.Code != 401 || !strings.Contains(err.Error(), "HTTP 401") || strings.Contains(err.Error(), "invalid api key") {
+		t.Fatalf("Chat() error = %v, want safe HTTP status without endpoint body", err)
 	}
 }
 

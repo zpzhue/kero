@@ -99,6 +99,10 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 		emit = func(Event) {}
 	}
 	r.Metrics = TurnMetrics{}
+	client := r.Client
+	if r.Session != nil {
+		client.SessionID = r.Session.ID()
+	}
 	turnStarted := time.Now()
 	seenReads := map[string]bool{}
 	defer func() { r.Metrics.Elapsed = time.Since(turnStarted) }()
@@ -225,7 +229,7 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 		emit(Event{Kind: EventRequestStart})
 
 		r.Metrics.ModelRequests++
-		reply, err := r.Client.Chat(ctx, prepared, definitions, func(delta string) {
+		reply, err := client.Chat(ctx, prepared, definitions, func(delta string) {
 			emit(Event{Kind: EventDelta, Text: delta})
 		})
 		if err != nil {

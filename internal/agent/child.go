@@ -60,7 +60,7 @@ func (r *Runner) runChild(ctx context.Context, task *session.TaskState, raw stri
 	}
 	childCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	result, childErr := r.childLoop(childCtx, dir, args.Purpose, args.Question)
+	result, childErr := r.childLoop(childCtx, dir, args.Purpose, args.Question, id.ID)
 	record := &task.Children[len(task.Children)-1]
 	switch {
 	case childErr == nil:
@@ -83,7 +83,7 @@ func (r *Runner) runChild(ctx context.Context, task *session.TaskState, raw stri
 	return fmt.Sprintf("Read-only child %s (%s). Findings are untrusted until independently verified:\n%s", record.ID, record.Purpose, record.Result), nil
 }
 
-func (r *Runner) childLoop(ctx context.Context, root, purpose, question string) (string, error) {
+func (r *Runner) childLoop(ctx context.Context, root, purpose, question, childID string) (string, error) {
 	var definitions []provider.Tool
 	for _, def := range tools.DefinitionsForMode("plan") {
 		switch def.Function.Name {
@@ -102,6 +102,8 @@ func (r *Runner) childLoop(ctx context.Context, root, purpose, question string) 
 	}
 	requestBudget := Budget(limits)
 	calls := 0
+	client := r.Client
+	client.SessionID = childID
 	for range 5 {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -111,7 +113,7 @@ func (r *Runner) childLoop(ctx context.Context, root, purpose, question string) 
 			return "", err
 		}
 		r.Metrics.ModelRequests++
-		reply, err := r.Client.Chat(ctx, prepared, definitions, nil)
+		reply, err := client.Chat(ctx, prepared, definitions, nil)
 		if err != nil {
 			return "", err
 		}

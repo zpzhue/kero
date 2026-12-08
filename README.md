@@ -268,6 +268,10 @@ In the TUI, `/diff` reads staged and unstaged Git changes and lists untracked na
 
 The default is streaming. If a compatible endpoint only supports full JSON chat responses, set `"non_streaming": true` on its named profile and run `kero doctor --profile <name>`. Both modes validate tool calls before dispatch. There is no implicit retry or provider/model switch. `/status` shows request, tool, repeated-read, edit-failure and time counters from the last completed turn. To use the opt-in live fixture against a JSON-only endpoint, set `KERO_E2E_NON_STREAMING=1` with that endpoint's normal fixture variables.
 
+### OpenCode Go
+
+Set the profile base URL to `https://opencode.ai/inference/go/openai/v1`, the model to its OpenCode Go ID, and use an environment variable for the API key. Kero identifies itself as `Kero` and automatically sends a stable `x-opencode-session` for the active conversation only on the official HTTPS Go endpoint. Reopening a saved session reuses that identifier; other providers and custom proxies do not receive it.
+
 ### Read-only subagents
 
 In an active TUI task outside Plan, the main model can delegate a scoped code exploration or review using `delegate_readonly`. A child uses the current model and sees its specific question plus the local read-only tool results it requests. It cannot use the shell, write files, grant permissions, or delegate again. A task can start at most two children; cancelling the parent cancels its active child. The parent retains responsibility for validating child findings. Child IDs and outcomes are stored with the task. External MCP and custom project workflows are not enabled by this feature.

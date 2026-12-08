@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,6 +64,9 @@ func runDoctor(parent context.Context, args []string, out io.Writer) error {
 }
 
 func checkDoctor(ctx context.Context, c provider.Client, out io.Writer) error {
+	if c.SessionID == "" {
+		c.SessionID = rand.Text()
+	}
 	modelState, message := doctorModels(ctx, c)
 	fmt.Fprintf(out, "%s  Model list: %s\n", modelState, message)
 
