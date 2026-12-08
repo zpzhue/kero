@@ -1,18 +1,82 @@
-name: Release
+name: CI and Release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ["v*"]
 
 permissions:
   contents: read
 
 jobs:
-  verify:
-    uses: ./.github/workflows/ci.yml
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.24"
+
+      - name: vet
+        run: go vet ./...
+
+      - name: build
+        run: go build ./...
+
+      - name: test
+        run: go test ./...
+
+  native-regressions:
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.24"
+
+      # bash exists on both runners, so the quoted -run regexes behave the same
+      # on Windows (Git Bash) and macOS instead of PowerShell vs POSIX quoting.
+      - name: shell cancellation and process-tree cleanup
+        shell: bash
+        run: go test ./internal/tools -run '^(TestCommandStreamsBeforeCancellation|TestCommandReportsShellStatusAndPreservesEnvironmentValues)$' -count=1 -v
+
+      - name: file editing
+        shell: bash
+        run: go test ./internal/tools -run '^(TestEditRequiresApprovalAndCreatesFile|TestLargeEditApprovalIsCompleteAndDenialDoesNotWrite|TestRejectOutsideWorkspace|TestReadLineRanges|TestWorkspaceRejectsStaleEdits|TestWorkspaceCreateDoesNotOverwriteConcurrentFile)$' -count=1 -v
+
+      - name: session recovery
+        shell: bash
+        run: go test ./internal/session -run '^(TestInterruptedToolIsNotReplayed|TestListSessions|TestTitleMetadataAndRecovery|TestUnusedSessionLeavesNoFile|TestEventsWithoutMessagesAreNotSaved|TestFirstMessageCreatesHeaderAndFlushesEvents|TestSessionLockAllowsIndependentSessionsAndProtectsSameLog)$' -count=1 -v
+
+      # The verbose-failure tests skip themselves on Windows because they need a
+      # POSIX shell; their fixture env is set per GOOS.
+      - name: agent session recovery and verbose tool failures
+        shell: bash
+        run: go test ./internal/agent -run '^(TestLongToolLoopPreservesSession|TestSendShortensVerboseToolFailure|TestSendShortensSeveralVerboseToolFailures)$' -count=1 -v
+
+      - name: project instructions and read-only planning
+        shell: bash
+        run: go test ./cmd/kero ./internal/agent ./internal/tools -run '^(TestPlanCanResume|TestPlanPermissionThroughCLI|TestProjectInstructions.*|TestSendIncludesCurrentProjectInstructions|TestPlanModeBlocksWritesAndCommandsBeforeApproval|TestHeadless.*|TestBatchEditIsSingleApprovalAndWrite|TestDoctor.*|TestCommandOutcome.*|TestPreviewMultiFile.*)$' -count=1 -v
+
+      - name: Review and apply isolated changes
+        shell: bash
+        run: go test ./cmd/kero ./internal/worktree -run '^(TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent|TestDeliveryKeepsParentIndexAndDraftsOutOfPatch)$' -count=1 -v
+
+      - name: TUI permission switching
+        shell: bash
+        run: go test ./internal/tui -run '^(TestPermissionSwitch.*|TestApproval.*|TestConfirm.*|TestConsecutiveTools.*|TestStreamingToolFailure.*)$' -count=1 -v
+
   build:
-    needs: verify
+    if: github.ref_type == 'tag'
+    needs: [ci, native-regressions]
     runs-on: ubuntu-latest
     strategy:
       matrix:

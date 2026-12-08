@@ -362,12 +362,12 @@ versioned events. After starting, its final `result` reports `succeeded`,
 `failed`, `canceled`, or `timed_out`, and request/tool counts. Existing
 `jsonl` output remains unchanged.
 
-### Test a build before publishing
-
-Run the **CI** workflow manually for the commit you want to verify. After CI
-and native regressions pass, the run produces candidate Artifacts with SHA-256
-checksums. Download a candidate from that run to test without creating a Git
-tag or a Release. A formal tag build runs those same checks before publishing.
-
 Session locks now use the filesystem rather than a loopback port. Close
 older Kero processes before opening the same saved session with this version.
+
+### Automated tests and releases
+
+Pushes to `main` run the Go checks on Linux and the regressions on Windows and
+macOS. Pull requests and pushes to other branches do not trigger the workflow.
+Pushing a `v*` tag runs the same checks once, then builds and publishes the
+release binaries and SHA-256 checksums only if all checks pass.
