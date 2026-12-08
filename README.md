@@ -215,19 +215,36 @@ The release version is injected at build time:
 go build -ldflags "-X main.version=v0.1.0" -o kero ./cmd/kero
 ```
 
-## End-to-end test
+## Coding regression benchmarks
 
-Set `KERO_E2E_BASE_URL`, `KERO_E2E_MODEL`, and optionally `KERO_E2E_API_KEY`, then run:
+The suite runs three independent Go fixtures: interface migration across callers,
+repair of a failing test, and interrupt/reopen/resume during a two-file edit.
+It verifies actual command exit codes, which files changed, and a separate
+`go test` run. Each case logs the model, protocol, outcome, request and tool
+counts, repeated reads, edit failures, and elapsed time.
+
+Run the same harness offline with a scripted provider:
 
 ```sh
-go test ./internal/agent -run TestLiveCodingLoop -count=1
+go test ./internal/agent -run '^TestCodingRegressionHarness$' -v -count=1
 ```
 
-The test spins up a temporary workspace, asks the model to fix a failing test across two files, and verifies the result.
+For live results, export `KERO_E2E_BASE_URL` and `KERO_E2E_MODEL`, and set
+`KERO_E2E_API_KEY` securely in the test environment if required. Use
+`KERO_E2E_NON_STREAMING=1` for a JSON-only endpoint. Run the following once
+per endpoint (for example Magpie, then the local endpoint). Compare the
+case results and metrics, not just the final test process status:
 
-The live test uses automatic shell execution. Run it only in a disposable environment without unrelated credentials or files. A passing result applies to the tested model and server configuration, not to every OpenAI-compatible endpoint.
+```sh
+go test ./internal/agent -run '^TestLiveCodingLoop$' -v -count=1
+```
 
-For a local endpoint such as Jan Desktop, run the test where that server is reachable. On the host running Jan, its usual base URL is `http://127.0.0.1:1337/v1`; use the server's actual URL and the exact model ID from `/v1/models`. Ordinary CI needs no model credentials and skips the live test.
+If neither endpoint variable is present, live tests skip as **not tested**;
+a partial configuration fails. Use synthetic fixtures only. The harness
+allows edits only to selected source files and only the two fixed test
+commands, but running Go tests still executes code. Run live models in a
+disposable environment without unrelated credentials or files. No key is
+needed for the offline suite, and it does not measure real model quality.
 
 ## License
 
