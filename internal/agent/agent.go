@@ -241,12 +241,7 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 				}
 			}
 		}
-		emit(Event{Kind: EventRequestStart})
-
-		r.Metrics.ModelRequests++
-		reply, err := client.Chat(ctx, prepared, requestTools, func(delta string) {
-			emit(Event{Kind: EventDelta, Text: delta})
-		})
+		reply, err := r.chatTurn(ctx, &client, prepared, requestTools, emit)
 		if err != nil {
 			return err
 		}

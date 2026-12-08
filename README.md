@@ -146,7 +146,7 @@ The status bar shows an estimated context usage (`used / window`). The estimate 
 
 When the history exceeds the request budget, Kero drops the oldest complete turns. Where budget allows, it appends a limited verbatim excerpt of earlier messages as a summary, labelled with its source and truncation point. The excerpt cannot guarantee that all constraints, file edits, or test results are preserved; restate critical requirements when continuing a long session. Verbose tool results in the latest turn are shortened only in the outbound request when that turn would otherwise exceed the budget, keeping head and tail evidence with an explicit omission marker while the saved session history stays unchanged.
 
-Long tasks continue automatically. Progress is reported every 32 model requests. A task pauses (with a prompt to continue) if four consecutive tool call rounds produce identical calls and results, or if a single round reaches 256 model requests.
+Long tasks continue automatically. For failed `go test` commands, bounded output preserves the tail and highlights observed file/line diagnostics and failing test names. The actual exit status remains the source of truth. Progress is reported every 32 model requests. A task pauses (with a prompt to continue) if four consecutive tool call rounds produce identical calls and results, or if a single round reaches 256 model requests.
 
 ## Plain-text mode
 
@@ -277,7 +277,7 @@ In the TUI, `/diff` reads staged and unstaged Git changes and lists untracked na
 
 ### Provider compatibility and regression measurements
 
-The default is streaming. If a compatible endpoint only supports full JSON chat responses, set `"non_streaming": true` on its named profile and run `kero doctor --profile <name>`. Both modes validate tool calls before dispatch. There is no implicit retry or provider/model switch. `/status` shows request, tool, repeated-read, edit-failure and time counters from the last completed turn. To use the opt-in live fixture against a JSON-only endpoint, set `KERO_E2E_NON_STREAMING=1` with that endpoint's normal fixture variables.
+The default is streaming. If a compatible endpoint only supports full JSON chat responses, set `"non_streaming": true` on its named profile and run `kero doctor --profile <name>`. Both modes validate tool calls before dispatch. The main turn retries an unseen transient failure at most once (short 429/502/503/504, a network timeout, or an incomplete stream before any visible output). It does not change providers or replay tools, and longer rate-limit delays return to the user. `/status` shows request, retry, tool, repeated-read, edit-failure and time counters from the last completed turn. To use the opt-in live fixture against a JSON-only endpoint, set `KERO_E2E_NON_STREAMING=1` with that endpoint's normal fixture variables.
 
 ### OpenCode Go
 

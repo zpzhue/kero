@@ -9,6 +9,7 @@ import (
 // model. A repeated read means the same JSON arguments, regardless of key order.
 type TurnMetrics struct {
 	ModelRequests        int
+	ModelRetries         int
 	ToolRequests         int
 	RepeatedReadRequests int
 	EditFailures         int

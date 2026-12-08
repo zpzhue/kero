@@ -272,7 +272,14 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		})) {
 			return "Error: command denied"
 		}
-		return commandObserved(ctx, root, args.Command, output, outcome)
+		if outcome == nil {
+			outcome = new(CommandOutcome)
+		}
+		result := commandObserved(ctx, root, args.Command, output, outcome)
+		if outcome.State == CommandFailed {
+			return withGoDiagnostics(args.Command, result)
+		}
+		return result
 	}
 	if name == "preview_multi_file_edit" || name == "multi_file_edit" {
 		return w.multiEdit(ctx, root, args.Files, name == "multi_file_edit" && args.Apply, mode, confirm)
@@ -780,6 +787,7 @@ func diffLines(old, replacement string) string {
 type cappedWriter struct {
 	buf       bytes.Buffer
 	truncated bool
+	tail      []byte
 	output    func(string)
 }
 
@@ -787,6 +795,17 @@ func (w *cappedWriter) Write(p []byte) (int, error) {
 	n := len(p)
 	if w.output != nil {
 		w.output(string(p))
+	}
+	const tailBytes = 8 << 10
+	if n >= tailBytes {
+		w.tail = append(w.tail[:0], p[n-tailBytes:]...)
+	} else {
+		excess := max(0, len(w.tail)+n-tailBytes)
+		if excess > 0 {
+			copy(w.tail, w.tail[excess:])
+			w.tail = w.tail[:len(w.tail)-excess]
+		}
+		w.tail = append(w.tail, p...)
 	}
 	remaining := maxOutput - w.buf.Len()
 	if remaining > 0 {
@@ -872,7 +891,7 @@ func processObserved(ctx context.Context, root string, cmd *exec.Cmd, onOutput f
 	cleanup := <-killed
 	result := output.buf.String()
 	if output.truncated {
-		result += "\n[output truncated]"
+		result = result[:maxOutput-len(output.tail)] + "\n[output truncated; final output follows]\n" + string(output.tail)
 	}
 	if cleanup.cancelled {
 		record(CommandCanceled, nil)

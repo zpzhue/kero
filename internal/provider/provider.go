@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type Message struct {
@@ -54,7 +56,28 @@ type Client struct {
 }
 
 // StatusError records an HTTP rejection separately from stream failures.
-type StatusError struct{ Code int }
+type StatusError struct {
+	Code       int
+	RetryAfter time.Duration
+}
+
+var ErrIncompleteStream = errors.New("chat stream ended before completion")
+
+func retryAfter(value string) time.Duration {
+	if value == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(value); err == nil && n >= 0 {
+		if n > 60 {
+			return time.Minute
+		}
+		return time.Duration(n) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(0, time.Until(at))
+	}
+	return 0
+}
 
 func (e *StatusError) Error() string {
 	prefix := fmt.Sprintf("model endpoint returned HTTP %d", e.Code)
@@ -137,7 +160,7 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		// Status and local advice are enough; never echo an arbitrary error body.
-		return result, &StatusError{Code: resp.StatusCode}
+		return result, &StatusError{Code: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"))}
 	}
 
 	if c.NonStreaming {
@@ -276,7 +299,7 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 		return Message{}, err
 	}
 	if !done && !finished {
-		return Message{}, errors.New("chat stream ended before completion")
+		return Message{}, ErrIncompleteStream
 	}
 	result.Content = content.String()
 	indices := make([]int, 0, len(calls))
