@@ -43,6 +43,11 @@ func (w *Workspace) multiEdit(ctx context.Context, root string, files []fileEdit
 	if !apply {
 		return "Preview only. No files changed. Later edits must recheck the files.\n" + preview
 	}
+	for _, file := range plan {
+		if w.pathProtected(file.resolved) {
+			return fmt.Sprintf("Error: %q is protected by an existing workspace change", filepath.ToSlash(file.rel))
+		}
+	}
 	if mode == "ask" && (confirm == nil || !confirm(ApprovalRequest{Prompt: "Apply edits to multiple files?\n" + preview})) {
 		return "Error: multi-file edit denied"
 	}

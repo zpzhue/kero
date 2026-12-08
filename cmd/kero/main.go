@@ -22,6 +22,7 @@ import (
 	"kero/internal/terminal"
 	"kero/internal/tools"
 	"kero/internal/tui"
+	"kero/internal/worktree"
 )
 
 var version = "dev"
@@ -33,6 +34,25 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "worktree" {
+		if len(os.Args) != 3 {
+			return errors.New("usage: kero worktree <new-path>")
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer cancel()
+		root, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		path, err := worktree.CreateDetached(ctx, root, os.Args[2])
+		if err != nil {
+			return err
+		}
+		fmt.Println("Detached workspace created:")
+		fmt.Println(terminal.Safe(path))
+		fmt.Println("Run Kero from that directory. This is not a shell sandbox.")
+		return nil
+	}
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()

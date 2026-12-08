@@ -16,6 +16,7 @@ const (
 	entryAssistant
 	entryTool
 	entrySystem
+	entryGitDiff
 )
 
 // entry is one rendered conversation block.
@@ -35,6 +36,11 @@ type entry struct {
 	cacheKey   string
 	cacheWidth int
 	cache      string
+}
+
+type diffResultMsg struct {
+	sessionID, result string
+	err               error
 }
 
 type deltaMsg string

@@ -18,6 +18,7 @@ import (
 	"kero/internal/provider"
 	"kero/internal/session"
 	"kero/internal/tools"
+	"kero/internal/worktree"
 )
 
 const systemPrompt = "You are Kero, a coding assistant. Work in the current workspace. Inspect relevant files before editing. Batch independent reads/searches when known; keep dependent checks sequential and inspect every result. For Go changes find symbol candidates, verify callers, and use test diagnostics to guide fixes. Keep commentary concise. Report only observed actions and checks. Distinguish denied, cancelled, failed, and not-run commands."
@@ -117,6 +118,21 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 		task, err = session.NewTask(text)
 		if err != nil {
 			return err
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		task.Protected, err = worktree.Paths(checkCtx, r.Root)
+		cancel()
+		if err != nil && !errors.Is(err, worktree.ErrNotRepo) {
+			return err
+		}
+	}
+	if track {
+		if r.Workspace == nil {
+			r.Workspace = new(tools.Workspace)
+		}
+		r.Workspace.ProtectPaths(task.Protected)
+		if len(task.Protected) > 0 {
+			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("%d pre-existing Git path(s) protected from native edits. Shell commands are not sandboxed.", len(task.Protected))})
 		}
 	}
 

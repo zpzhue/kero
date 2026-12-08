@@ -26,6 +26,7 @@ var slashDescriptions = map[string]string{
 	"/permission plan": "restrict this session to file inspection",
 	"/permission ask":  "require approval for edits and commands",
 	"/sessions":        "choose another session for this workspace",
+	"/diff":            "show current Git changes without editing",
 	"/task":            "show saved task progress",
 	"/continue":        "resume an unfinished task",
 	"/status":          "session, workspace, model, and permission",

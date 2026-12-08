@@ -115,6 +115,36 @@ type arguments struct {
 type Workspace struct {
 	mu        sync.Mutex
 	snapshots map[string]fileSnapshot
+	protected map[string]struct{}
+}
+
+// ProtectPaths configures paths native editors must not overwrite.
+func (w *Workspace) ProtectPaths(paths []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.protected = make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		w.protected[protectionKey(p)] = struct{}{}
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			w.protected[protectionKey(resolved)] = struct{}{}
+		}
+	}
+}
+
+func protectionKey(path string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(path)
+	}
+	return path
+}
+func (w *Workspace) pathProtected(path string) bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.protected[protectionKey(path)]
+	return ok
 }
 
 // ApprovalScope identifies exactly what a session grant covers. The target
@@ -251,8 +281,14 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		}
 		return search(ctx, fsroot, root, path, match)
 	case "edit_file_batch":
+		if w.pathProtected(path) {
+			return "Error: existing workspace change is protected; work in a clean copy"
+		}
 		return w.editMany(ctx, fsroot, root, path, args.Path, mode, args.Edits, true, confirm)
 	case "edit_file":
+		if w.pathProtected(path) {
+			return "Error: existing workspace change is protected; work in a clean copy"
+		}
 		if args.Old == nil || args.New == nil {
 			return "Error: old and new are required"
 		}

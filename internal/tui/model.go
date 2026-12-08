@@ -195,6 +195,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	switch msg := msg.(type) {
+	case diffResultMsg:
+		if msg.sessionID == m.sess.ID() {
+			if msg.err != nil {
+				m.addSystem("Cannot read diff: " + msg.err.Error())
+			} else {
+				m.entries = append(m.entries, entry{kind: entryGitDiff, text: msg.result})
+				m.touch()
+			}
+		}
+		return m, nil
 	case exitTimerMsg:
 		if msg.generation != m.exitGeneration || msg.phase != m.exitPhase {
 			return m, nil

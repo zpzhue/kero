@@ -77,3 +77,20 @@ func TestMultiEditRejectsChangesAfterApproval(t *testing.T) {
 		}
 	}
 }
+
+func TestProtectedPathCannotBeEdited(t *testing.T) {
+	root := t.TempDir()
+	writeFixture(t, root, "change.txt", "human")
+	var w Workspace
+	ctx := context.Background()
+	w.ProtectPaths([]string{filepath.Join(root, "change.txt")})
+	w.Execute(ctx, root, "plan", testCall("read_file", `{"path":"change.txt"}`), nil)
+	for _, call := range []struct{ name, args string }{
+		{"edit_file", `{"path":"change.txt","old":"human","new":"agent"}`},
+		{"multi_file_edit", `{"apply":true,"files":[{"path":"change.txt","edits":[{"old":"human","new":"agent"}]}]}`},
+	} {
+		if got := w.Execute(ctx, root, "auto", testCall(call.name, call.args), nil); !strings.Contains(got, "protected") {
+			t.Fatalf("protected file editable: %s", got)
+		}
+	}
+}

@@ -240,6 +240,12 @@ func (m *Model) entryView(index int) string {
 		view = assistantStyle.Render("● Assistant") + "\n" + m.markdown(e.text)
 	case entryTool:
 		view = m.toolView(e)
+	case entryGitDiff:
+		lines := strings.Split(terminal.Safe(e.text), "\n")
+		for i, line := range lines {
+			lines[i] = styleToolLine(ansi.Truncate(line, max(1, m.width-2), "…"), true)
+		}
+		view = strings.Join(lines, "\n")
 	case entrySystem:
 		view = systemStyle.Render("· System") + "\n" + m.markdown(e.text)
 	}

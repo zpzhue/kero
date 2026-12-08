@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -13,10 +15,12 @@ import (
 	"kero/internal/session"
 	"kero/internal/terminal"
 	"kero/internal/tools"
+	"kero/internal/worktree"
 )
 
 const helpText = "**Commands**\n\n" +
 	"- /help — show this help\n" +
+	"- /diff — view staged, unstaged, and untracked Git changes\n" +
 	"- /task — show the saved task plan and observed results\n" +
 	"- /continue — resume an unfinished task without replaying commands\n" +
 	"- /status — session, workspace, model, and permission status\n" +
@@ -49,6 +53,14 @@ func (m *Model) command(text string) tea.Cmd {
 		m.addSystem(helpText)
 	case text == "/status":
 		m.addSystem(m.statusText())
+	case text == "/diff":
+		root, id := m.root, m.sess.ID()
+		return func() tea.Msg {
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			result, err := worktree.Diff(ctx, root)
+			return diffResultMsg{sessionID: id, result: result, err: err}
+		}
 	case text == "/task":
 		task := m.sess.Task()
 		if task.ID == "" {

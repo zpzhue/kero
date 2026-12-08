@@ -242,3 +242,7 @@ Use `/task` to see the saved goal, model-reported plan, and executor-observed ch
 `find_go_symbol` uses the Go parser to report definitions and candidate references, including matches in tests. Candidates match by identifier spelling, not resolved type identity, and do not evaluate build tags. Use text search for other languages. Run normal project checks to validate related changes.
 
 `multi_file_edit` previews previously read files unless `apply: true` is requested. In ask mode, the normal approval panel presents the combined change once; Plan remains read-only. Files are rechecked after approval. Writes are atomic per file, not a cross-file transaction: if a later write fails, the result lists which files were applied.
+
+### Keep existing work separate
+
+In the TUI, `/diff` reads staged and unstaged Git changes and lists untracked names. It does not stage, write, or call the model. At the start of a Git-backed task, native edit tools protect already dirty paths. This is not enforcement for shell commands, and it cannot detect every concurrent external change. For isolation from existing uncommitted files, run `kero worktree ../kero-task` with a new path outside the checkout and launch Kero from that detached workspace. A worktree is not a shell sandbox.
