@@ -135,6 +135,11 @@ func TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent(t *testing.T)
 		t.Fatal("missing undo receipt")
 	}
 	receipt = strings.TrimSpace(receipt)
+	git("add", "b.txt")
+	if err := runChanges(ctx, []string{"undo", receipt}, parent, &out); err == nil {
+		t.Fatal("undo touched a staged target")
+	}
+	git("reset", "-q", "HEAD", "--", "b.txt")
 	write("b.txt", "my later edit\n")
 	if err := runChanges(ctx, []string{"undo", receipt}, parent, &out); err == nil {
 		t.Fatal("undo overwrote later work")

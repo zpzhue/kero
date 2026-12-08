@@ -26,6 +26,9 @@ func (c Config) RouteProfile(task, manualProfile string) (RouteDecision, error) 
 	if manualProfile != "" {
 		return c.routeDecision(manualProfile, "manual profile selection")
 	}
+	if c.ProjectProfile != "" {
+		return c.routeDecision(c.ProjectProfile, "allowed workspace profile")
+	}
 	name := c.defaultProfileName()
 	if !c.Routing.Enabled {
 		return c.routeDecision(name, "automatic routing is disabled")

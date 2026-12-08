@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"kero/internal/config"
 	"kero/internal/provider"
@@ -106,5 +107,55 @@ func TestHeadlessHelpDoesNotNeedConfiguration(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Usage: kero run") {
 		t.Fatalf("missing usage: %s", out.String())
+	}
+}
+
+func TestHeadlessJSONLV1ReportsMachineReadableResults(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	configureHeadlessTest(t, server.URL)
+	var buf bytes.Buffer
+	root := t.TempDir()
+	if err := runHeadless(context.Background(), []string{"--format", "jsonl-v1", "inspect fixture"}, root, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var last runEvent
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if err := json.Unmarshal([]byte(line), &last); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if last.Type != "result" || last.Schema != 1 || last.Status != "succeeded" || last.Metrics == nil || last.Metrics.Requests != 1 {
+		t.Fatalf("wrong script result: %+v", last)
+	}
+}
+
+func TestHeadlessJSONLV1DistinguishesFailedCanceledAndTimedOut(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) }))
+	defer server.Close()
+	configureHeadlessTest(t, server.URL)
+	canceled, stop := context.WithCancel(context.Background())
+	stop()
+	deadline, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer stop()
+	for _, c := range []struct {
+		ctx  context.Context
+		want string
+	}{{context.Background(), "failed"}, {canceled, "canceled"}, {deadline, "timed_out"}} {
+		var buf bytes.Buffer
+		if err := runHeadless(c.ctx, []string{"--format", "jsonl-v1", "inspect fixture"}, t.TempDir(), &buf); err == nil {
+			t.Fatalf("expected %s", c.want)
+		}
+		var last runEvent
+		for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+			if err := json.Unmarshal([]byte(line), &last); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if last.Type != "result" || last.Status != c.want {
+			t.Fatalf("wanted %s, got %+v", c.want, last)
+		}
 	}
 }

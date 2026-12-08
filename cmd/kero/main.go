@@ -161,6 +161,10 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	c, e = c.ForWorkspace(root)
+	if e != nil {
+		return e
+	}
 	// A launch-time restriction must not change the stored user config.
 	if opts.plan {
 		c.Permission = "plan"
@@ -177,7 +181,7 @@ func run() error {
 			Messages:   messages,
 			Root:       root,
 			Permission: c.Permission,
-			PlanLocked: opts.plan,
+			PlanLocked: opts.plan || c.ProjectPlanOnly,
 		})
 	}
 	dir, e := os.UserConfigDir()
@@ -350,14 +354,21 @@ func run() error {
 			resolver.Prefetch(target)
 		}
 		firstRequest := true
+		var review *config.Profile
+		if c.ReviewProfile != "" {
+			if choice, err := c.SelectProfile(c.ReviewProfile); err == nil {
+				review = &choice
+			}
+		}
 		runner := &agent.Runner{
-			Session:    s,
-			Workspace:  workspace,
-			Root:       root,
-			Permission: c.Permission,
-			Client:     client,
-			Profile:    decision.Name,
-			Window:     decision.Profile.ContextTokens,
+			ReviewProfile: review,
+			Session:       s,
+			Workspace:     workspace,
+			Root:          root,
+			Permission:    c.Permission,
+			Client:        client,
+			Profile:       decision.Name,
+			Window:        decision.Profile.ContextTokens,
 			Limits: func(ctx context.Context) modelinfo.Limits {
 				var limits modelinfo.Limits
 				if canDiscover {

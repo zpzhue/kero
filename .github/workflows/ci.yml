@@ -3,6 +3,11 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   ci:
@@ -50,7 +55,7 @@ jobs:
 
       - name: session recovery
         shell: bash
-        run: go test ./internal/session -run '^(TestInterruptedToolIsNotReplayed|TestListSessions|TestTitleMetadataAndRecovery|TestUnusedSessionLeavesNoFile|TestEventsWithoutMessagesAreNotSaved|TestFirstMessageCreatesHeaderAndFlushesEvents)$' -count=1 -v
+        run: go test ./internal/session -run '^(TestInterruptedToolIsNotReplayed|TestListSessions|TestTitleMetadataAndRecovery|TestUnusedSessionLeavesNoFile|TestEventsWithoutMessagesAreNotSaved|TestFirstMessageCreatesHeaderAndFlushesEvents|TestSessionLockAllowsIndependentSessionsAndProtectsSameLog)$' -count=1 -v
 
       # The verbose-failure tests skip themselves on Windows because they need a
       # POSIX shell; their fixture env is set per GOOS.
@@ -63,6 +68,54 @@ jobs:
         run: go test ./cmd/kero ./internal/agent ./internal/tools -run '^(TestPlanCanResume|TestPlanPermissionThroughCLI|TestProjectInstructions.*|TestSendIncludesCurrentProjectInstructions|TestPlanModeBlocksWritesAndCommandsBeforeApproval|TestHeadless.*|TestBatchEditIsSingleApprovalAndWrite|TestDoctor.*|TestCommandOutcome.*|TestPreviewMultiFile.*)$' -count=1 -v
 
 
+      - name: Review and apply isolated changes
+        shell: bash
+        run: go test ./cmd/kero ./internal/worktree -run '^(TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent|TestDeliveryKeepsParentIndexAndDraftsOutOfPatch)$' -count=1 -v
+
       - name: TUI permission switching
         shell: bash
         run: go test ./internal/tui -run '^(TestPermissionSwitch.*|TestApproval.*|TestConfirm.*|TestConsecutiveTools.*|TestStreamingToolFailure.*)$' -count=1 -v
+
+
+  candidate:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [ci, native-regressions]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - goos: darwin
+            goarch: amd64
+            suffix: ""
+          - goos: darwin
+            goarch: arm64
+            suffix: ""
+          - goos: windows
+            goarch: amd64
+            suffix: .exe
+          - goos: linux
+            goarch: amd64
+            suffix: ""
+          - goos: linux
+            goarch: arm64
+            suffix: ""
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.24"
+      - name: Build candidate and checksum
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          SUFFIX: ${{ matrix.suffix }}
+          SHA: ${{ github.sha }}
+          CGO_ENABLED: "0"
+        run: |
+          name="kero-${GOOS}-${GOARCH}${SUFFIX}"
+          go build -trimpath -ldflags "-X main.version=candidate-${SHA:0:12}" -o "$name" ./cmd/kero
+          sha256sum "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kero-candidate-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: kero-${{ matrix.goos }}-${{ matrix.goarch }}*

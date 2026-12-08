@@ -34,7 +34,7 @@ func runDelegate(parent context.Context, args []string, root string, out io.Writ
 	if f.NArg() != 1 || strings.TrimSpace(f.Arg(0)) == "" || *dest == "" || len(*allow) == 0 {
 		return errors.New("delegate requires a new worktree, exact --allow files, and one quoted task")
 	}
-	c, err := config.Load()
+	c, err := config.LoadForWorkspace(root)
 	if err != nil {
 		return err
 	}

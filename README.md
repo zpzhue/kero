@@ -341,3 +341,33 @@ task <session-id>` shows the same record. Undo rejects staged or subsequently
 changed files. Shell edits, newly created/deleted files, file-mode changes,
 and oversized backups are not covered. The review copies are kept locally
 in the session log, not added to the model's task context.
+
+### Workspace preferences and script output
+
+A workspace-root `kero.project.json` can contain
+`{"profile":"team","plan_only":true}`. Settings are loaded when the process
+starts. A workspace can only select a named profile that you explicitly list
+under `project_profile_allowlist` in your user config; it cannot add endpoints,
+keys, or write permissions. Explicit user selection takes precedence over
+the workspace profile, then automatic routing and the user default. Project
+`plan_only` and `--plan` cannot be overridden in that run.
+
+Optional user-level `review_profile` chooses a separate model for read-only
+subagents. A profile explicitly marked `"tool_calls": false` is rejected for
+coding flows rather than silently routed to a different model. Unknown support
+is left to the normal provider/tool check.
+
+`kero run --format jsonl-v1 "prompt"` keeps the read-only behavior and emits
+versioned events. After starting, its final `result` reports `succeeded`,
+`failed`, `canceled`, or `timed_out`, and request/tool counts. Existing
+`jsonl` output remains unchanged.
+
+### Test a build before publishing
+
+Run the **CI** workflow manually for the commit you want to verify. After CI
+and native regressions pass, the run produces candidate Artifacts with SHA-256
+checksums. Download a candidate from that run to test without creating a Git
+tag or a Release. A formal tag build runs those same checks before publishing.
+
+Session locks now use the filesystem rather than a loopback port. Close
+older Kero processes before opening the same saved session with this version.

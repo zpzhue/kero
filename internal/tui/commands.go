@@ -157,11 +157,17 @@ func (m *Model) statusText() string {
 	fmt.Fprintf(&b, "- Workspace: `%s`\n", terminal.Safe(m.root))
 	fmt.Fprintf(&b, "- Permission: `%s`\n", terminal.Safe(m.permission))
 	if m.planLocked {
-		b.WriteString("- Permission is locked by --plan for this invocation\n")
+		if m.cfg.ProjectPlanOnly {
+			b.WriteString("- Permission is locked by workspace plan_only\n")
+		} else {
+			b.WriteString("- Permission is locked by --plan for this invocation\n")
+		}
 	}
 	switch {
 	case m.manualProfile != "":
 		fmt.Fprintf(&b, "- Next selection: manual `%s`\n", terminal.Safe(m.manualProfile))
+	case m.cfg.ProjectProfile != "":
+		fmt.Fprintf(&b, "- Next selection: workspace profile `%s`\n", terminal.Safe(m.cfg.ProjectProfile))
 	case m.cfg.Routing.Enabled:
 		b.WriteString("- Next selection: automatic routing\n")
 	default:
@@ -188,7 +194,7 @@ func isPermissionCommand(text string) bool {
 func (m *Model) selectPermission(mode string) {
 	if mode == "" {
 		if m.planLocked {
-			m.addSystem("Permission: plan (locked by --plan).")
+			m.addSystem("Permission: plan (locked for this invocation).")
 		} else {
 			m.addSystem("Permission: " + terminal.Safe(m.permission) + ". Use /permission plan or /permission ask.")
 		}
@@ -203,7 +209,7 @@ func (m *Model) selectPermission(mode string) {
 		return
 	}
 	if m.planLocked && mode != "plan" {
-		m.addSystem("Permission stays in plan mode because you started Kero with --plan.")
+		m.addSystem("Permission stays in Plan mode for this invocation.")
 		return
 	}
 	m.permission, m.runner.Permission = mode, mode

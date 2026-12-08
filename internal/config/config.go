@@ -20,9 +20,13 @@ type Config struct {
 	APIKeyEnv  string `json:"api_key_env,omitempty"`
 	Permission string `json:"permission"`
 
-	DefaultProfile string             `json:"default_profile,omitempty"`
-	Profiles       map[string]Profile `json:"profiles,omitempty"`
-	Routing        RoutingConfig      `json:"routing,omitzero"`
+	DefaultProfile          string             `json:"default_profile,omitempty"`
+	Profiles                map[string]Profile `json:"profiles,omitempty"`
+	Routing                 RoutingConfig      `json:"routing,omitzero"`
+	ProjectProfileAllowlist []string           `json:"project_profile_allowlist,omitempty"`
+	ReviewProfile           string             `json:"review_profile,omitempty"`
+	ProjectProfile          string             `json:"-"`
+	ProjectPlanOnly         bool               `json:"-"`
 }
 
 func Path() (string, error) {
@@ -69,6 +73,19 @@ func (c Config) Validate() error {
 	}
 	if e := c.validateRouting(); e != nil {
 		return e
+	}
+	for _, name := range c.ProjectProfileAllowlist {
+		if name == "" {
+			return errors.New("project_profile_allowlist requires nonempty profile names")
+		}
+		if _, err := c.SelectProfile(name); err != nil {
+			return fmt.Errorf("project_profile_allowlist: %w", err)
+		}
+	}
+	if c.ReviewProfile != "" {
+		if _, err := c.SelectProfile(c.ReviewProfile); err != nil {
+			return fmt.Errorf("review_profile: %w", err)
+		}
 	}
 	if !validPermission(c.Permission) {
 		return errors.New("permission must be ask, workspace, plan, or auto")

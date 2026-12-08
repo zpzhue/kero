@@ -131,6 +131,9 @@ func TaskSummary(t session.TaskState) string {
 	}
 	for _, child := range t.Children {
 		fmt.Fprintf(&b, "- Read-only child %s (%s): %s\n", child.ID, child.Purpose, child.Status)
+		if child.Model != "" {
+			fmt.Fprintf(&b, "  Model: %s\n", child.Model)
+		}
 	}
 	commands, edits := 0, 0
 	for _, a := range t.Actions {

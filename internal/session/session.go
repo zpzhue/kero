@@ -3,13 +3,11 @@ package session
 import (
 	"bufio"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -36,7 +34,7 @@ type Session struct {
 	mu        sync.Mutex
 	id        string
 	file      *os.File
-	lock      net.Listener
+	lock      *os.File
 	path      string
 	root      string
 	started   bool
@@ -92,20 +90,12 @@ func Open(id, root string) (*Session, []provider.Message, error) {
 		}
 		path = filepath.Join(dir, id+".jsonl")
 	}
-	// A loopback listener is an OS-managed lock: it is released even if the
-	// process exits unexpectedly, unlike a lock file left behind after a crash.
-	lockPath := path
-	if runtime.GOOS == "windows" {
-		lockPath = strings.ToLower(lockPath)
+	if creating {
+		return &Session{id: id, path: path, root: root}, nil, nil
 	}
-	sum := sha256.Sum256([]byte(lockPath))
-	port := 32768 + (int(sum[0])<<8|int(sum[1]))%32768
-	lock, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	lock, err := lockSession(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("session is locked or its lock is unavailable: %w", err)
-	}
-	if creating {
-		return &Session{id: id, lock: lock, path: path, root: root}, nil, nil
 	}
 	file, err := os.OpenFile(path, os.O_RDWR, 0600)
 	if err != nil {
@@ -392,11 +382,17 @@ func (s *Session) start() error {
 	if s.started {
 		return nil
 	}
+	lock, err := lockSession(s.path)
+	if err != nil {
+		return fmt.Errorf("session is locked or its lock is unavailable: %w", err)
+	}
 	file, err := os.OpenFile(s.path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
+		_ = lock.Close()
 		return fmt.Errorf("open session: %w", err)
 	}
 	s.file = file
+	s.lock = lock
 	s.started = true
 	if err := s.writeEvent("session", sessionInfo{Root: s.root}); err != nil {
 		file.Close()
@@ -404,6 +400,8 @@ func (s *Session) start() error {
 		s.started = false
 		s.failed = nil
 		_ = os.Remove(s.path)
+		_ = lock.Close()
+		s.lock = nil
 		return err
 	}
 	for _, line := range s.buffered {
@@ -468,9 +466,12 @@ func (s *Session) Close() error {
 		return nil
 	}
 	s.closed = true
-	errs := []error{s.lock.Close()}
+	var errs []error
 	if s.file != nil {
 		errs = append(errs, s.file.Close())
+	}
+	if s.lock != nil {
+		errs = append(errs, s.lock.Close())
 	}
 	return errors.Join(errs...)
 }

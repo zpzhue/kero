@@ -552,6 +552,12 @@ func (m *Model) startTurnKind(text string, resume bool, delegation *agent.WriteD
 		return nil
 	}
 	m.runner.Client = client
+	m.runner.ReviewProfile = nil
+	if m.cfg.ReviewProfile != "" {
+		if review, err := m.cfg.SelectProfile(m.cfg.ReviewProfile); err == nil {
+			m.runner.ReviewProfile = &review
+		}
+	}
 	m.runner.Profile = decision.Name
 	m.runner.Window = decision.Profile.ContextTokens
 	target, hasTarget := agent.Target(decision.Profile)

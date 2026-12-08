@@ -61,17 +61,18 @@ type Event struct {
 
 // Runner owns the mutable state of one open session.
 type Runner struct {
-	Session    *session.Session
-	Workspace  *tools.Workspace
-	Root       string
-	Permission string
-	Client     provider.Client
-	Profile    string
-	Window     int
-	Limits     func(context.Context) modelinfo.Limits
-	Messages   []provider.Message
-	TrackTask  bool
-	Metrics    TurnMetrics
+	Session       *session.Session
+	Workspace     *tools.Workspace
+	Root          string
+	Permission    string
+	Client        provider.Client
+	ReviewProfile *config.Profile
+	Profile       string
+	Window        int
+	Limits        func(context.Context) modelinfo.Limits
+	Messages      []provider.Message
+	TrackTask     bool
+	Metrics       TurnMetrics
 }
 
 // Send appends a user message and runs the tool loop until the model stops
@@ -358,6 +359,9 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 // Client builds a provider client for a configured profile, reading the API
 // key from its environment variable when one is configured.
 func Client(profile config.Profile) (provider.Client, error) {
+	if profile.ToolCalls != nil && !*profile.ToolCalls {
+		return provider.Client{}, fmt.Errorf("profile model %q is configured without tool calling; choose a tool-capable profile", profile.Model)
+	}
 	c := provider.Client{BaseURL: profile.BaseURL, Model: profile.Model, NonStreaming: profile.NonStreaming}
 	if profile.APIKeyEnv != "" {
 		c.APIKey = os.Getenv(profile.APIKeyEnv)

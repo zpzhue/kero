@@ -33,6 +33,7 @@ type ChildTask struct {
 	ID       string `json:"id"`
 	ParentID string `json:"parent_id"`
 	Purpose  string `json:"purpose"`
+	Model    string `json:"model,omitempty"`
 	Path     string `json:"path"`
 	Question string `json:"question"`
 	Status   string `json:"status"`

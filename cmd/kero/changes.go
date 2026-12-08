@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"kero/internal/agent"
@@ -22,7 +23,13 @@ func runChanges(ctx context.Context, args []string, root string, out io.Writer) 
 	}
 	op, arg := args[0], args[1]
 	if op == "apply" || op == "undo" {
-		c, err := config.Load()
+		c, err := config.LoadForWorkspace(root)
+		if errors.Is(err, os.ErrNotExist) {
+			c, err = (config.Config{}).ForWorkspace(root)
+		}
+		if err != nil {
+			return err
+		}
 		if err == nil && c.Permission == "plan" {
 			return errors.New("leave Plan mode before applying or undoing changes")
 		}

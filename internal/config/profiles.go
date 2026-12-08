@@ -19,6 +19,7 @@ type Profile struct {
 	APIKeyEnv     string `json:"api_key_env,omitempty"`
 	ContextTokens int    `json:"context_tokens,omitempty"`
 	NonStreaming  bool   `json:"non_streaming,omitempty"`
+	ToolCalls     *bool  `json:"tool_calls,omitempty"`
 }
 
 // ProfileNames lists selectable profile names in lexical order.

@@ -40,3 +40,41 @@ func TestInterruptedToolIsNotReplayed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSessionLockAllowsIndependentSessionsAndProtectsSameLog(t *testing.T) {
+	useTempConfig(t)
+	root := t.TempDir()
+	a, _, err := Open("", root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if err := a.AppendMessage(provider.Message{Role: "user", Content: "first"}); err != nil {
+		t.Fatal(err)
+	}
+	if dup, _, err := Open(a.ID(), root); err == nil {
+		dup.Close()
+		t.Fatal("opened the same locked log")
+	}
+	for range 100 {
+		b, _, err := Open("", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = b.AppendMessage(provider.Message{Role: "user", Content: "independent"}); err != nil {
+			t.Fatal(err)
+		}
+		if err = b.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := a.ID()
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := Open(id, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+}

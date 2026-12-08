@@ -5,8 +5,14 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: read
+
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
   build:
+    needs: verify
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -38,17 +44,20 @@ jobs:
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          RELEASE_VERSION: ${{ github.ref_name }}
         run: |
           go build \
-            -ldflags "-X main.version=${{ github.ref_name }}" \
+            -ldflags "-X main.version=$RELEASE_VERSION" \
             -o kero-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }} \
             ./cmd/kero
+          sha256sum "kero-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }}" > "kero-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }}.sha256"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
           name: kero-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: kero-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }}
+          path: kero-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }}*
 
   release:
     runs-on: ubuntu-latest

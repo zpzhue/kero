@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"kero/internal/config"
 	"kero/internal/provider"
 	"kero/internal/session"
 )
@@ -226,5 +227,22 @@ func TestChildOversizedBatchKeepsEvidenceWithoutExtraReads(t *testing.T) {
 	got, err := r.childLoop(context.Background(), root, "review", "Read note", "id", ".")
 	if err != nil || !strings.Contains(got, "skipped") || n != 2 {
 		t.Fatalf("could not summarize bounded batch: %q (%v), requests=%d", got, err, n)
+	}
+}
+
+func TestChildReviewCanUseAnExplicitAlternateModel(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Model string }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Model != "review-fixture" {
+			t.Errorf("wanted review profile model, got %q", req.Model)
+		}
+		fmt.Fprint(w, encodeStop("reviewed"))
+	}))
+	defer server.Close()
+	r := Runner{Client: provider.Client{BaseURL: "http://127.0.0.1:1", Model: "main"}, ReviewProfile: &config.Profile{BaseURL: server.URL, Model: "review-fixture", ContextTokens: 32768}}
+	answer, err := r.childLoop(context.Background(), t.TempDir(), "review", "fixture", "child", ".")
+	if err != nil || answer != "reviewed" {
+		t.Fatalf("alternate review did not run: %q %v", answer, err)
 	}
 }
