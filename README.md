@@ -305,3 +305,23 @@ commands, or delegate. It leaves the worktree and a review diff, including
 partial changes on interruption, without merging or running tests. Review the
 isolated diff and run tests before bringing any changes back. To remove the
 checkout after review, use the normal Git worktree cleanup workflow.
+
+### Go semantic navigation
+
+When `gopls` is available on PATH, Kero can query Go definitions, references,
+and file diagnostics. For example:
+
+```sh
+kero go references internal/pkg/file.go 14 8
+kero go definition internal/pkg/file.go 14 8
+kero go check internal/pkg/file.go
+```
+
+Positions are one-based UTF-8 byte columns. Navigation is for the active build
+configuration, not every possible build tag or OS. If `gopls` is missing,
+navigation falls back to explicitly labeled same-spelling candidates; file
+diagnostics report that they did not run. In a Go module/workspace, model-initiated `go_semantic`
+requests need approval in Ask/Workspace mode and are unavailable in Plan and
+in subagents. Go tooling runs without network downloads, so dependencies
+must already be cached. Diagnostics are not tests: review the isolated diff,
+then use the normal approved test command before applying any child changes.

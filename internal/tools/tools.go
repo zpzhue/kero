@@ -56,6 +56,11 @@ func Definitions() []provider.Tool {
 			"regexp": map[string]any{"type": "boolean", "description": "Treat query as a Go regular expression. Defaults to false."},
 		}, "query"),
 		definition("find_go_symbol", "Find Go declarations, reference candidates, and related tests via the Go parser. Matches identifiers by spelling, not resolved type. No process runs. Use when tracing an interface or its callers; fall back to search for other languages.", map[string]any{"path": str("Workspace-relative path; defaults to root."), "symbol": str("Go identifier to find.")}, "symbol"),
+		definition("go_semantic", "Use installed gopls for semantic Go definitions, references, or file diagnostics. In Ask/Workspace mode this local process requires approval. If gopls is missing, navigation can fall back to same-spelling candidates. Coordinates are 1-based UTF-8 byte columns.", map[string]any{
+			"operation": map[string]any{"type": "string", "enum": []string{"definition", "references", "check"}},
+			"path":      str("Exact workspace-relative .go file."),
+			"line":      map[string]any{"type": "integer", "minimum": 1}, "column": map[string]any{"type": "integer", "minimum": 1},
+		}, "operation", "path"),
 		definition("edit_file", "Replace one unique exact occurrence in a workspace file after reading it with read_file, or create a new file using empty old text.", map[string]any{"path": str("Workspace-relative file path."), "old": str("Exact existing text, or empty to create a new file."), "new": str("Replacement text.")}, "path", "old", "new"),
 		definition("edit_file_batch", "Apply several non-overlapping exact replacements to one existing file in a single write. Read the file first; all old strings match the original file.", map[string]any{
 			"path":  str("Workspace-relative file path."),
@@ -87,6 +92,27 @@ func DefinitionsForMode(mode string) []provider.Tool {
 	return allowed
 }
 
+// DefinitionsForWorkspace avoids advertising Go process tooling in non-Go workspaces.
+func DefinitionsForWorkspace(mode, root string) []provider.Tool {
+	defs := DefinitionsForMode(mode)
+	for _, name := range []string{"go.mod", "go.work"} {
+		if info, err := os.Stat(filepath.Join(root, name)); err == nil && info.Mode().IsRegular() {
+			return defs
+		}
+	}
+	return withoutSemantic(defs)
+}
+
+func withoutSemantic(defs []provider.Tool) []provider.Tool {
+	out := defs[:0]
+	for _, d := range defs {
+		if d.Function.Name != "go_semantic" {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func planAllows(name string) bool {
 	switch name {
 	case "list_files", "read_file", "search", "find_go_symbol":
@@ -109,6 +135,9 @@ type arguments struct {
 	EndLine   *int        `json:"end_line"`
 	Regexp    bool        `json:"regexp"`
 	Apply     bool        `json:"apply"`
+	Operation string      `json:"operation"`
+	Line      int         `json:"line"`
+	Column    int         `json:"column"`
 }
 
 // Workspace retains file snapshots for one session. Its zero value is ready to use.
@@ -246,7 +275,7 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 	if name == "preview_multi_file_edit" || name == "multi_file_edit" {
 		return w.multiEdit(ctx, root, args.Files, name == "multi_file_edit" && args.Apply, mode, confirm)
 	}
-	if name != "list_files" && name != "read_file" && name != "search" && name != "find_go_symbol" && name != "edit_file" && name != "edit_file_batch" {
+	if name != "list_files" && name != "read_file" && name != "search" && name != "find_go_symbol" && name != "go_semantic" && name != "edit_file" && name != "edit_file_batch" {
 		return "Error: unknown tool: " + name
 	}
 	if (name == "read_file" || name == "edit_file" || name == "edit_file_batch") && args.Path == "" {
@@ -266,6 +295,8 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		return list(fsroot, root, path)
 	case "read_file":
 		return w.read(fsroot, root, path, args.StartLine, args.EndLine)
+	case "go_semantic":
+		return semanticGo(ctx, fsroot, root, path, args, mode, confirm)
 	case "find_go_symbol":
 		return goSymbols(ctx, fsroot, root, path, args.Symbol, w != nil && w.child)
 	case "search":
@@ -771,6 +802,16 @@ func command(ctx context.Context, root, command string, onOutput func(string)) s
 }
 
 func commandObserved(ctx context.Context, root, command string, onOutput func(string), outcome *CommandOutcome) string {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd.exe", "/C", command)
+	} else {
+		cmd = exec.Command("/bin/sh", "-c", command)
+	}
+	return processObserved(ctx, root, cmd, onOutput, outcome, 2*time.Minute)
+}
+
+func processObserved(ctx context.Context, root string, cmd *exec.Cmd, onOutput func(string), outcome *CommandOutcome, timeout time.Duration) string {
 	record := func(state CommandState, ps *os.ProcessState) {
 		if outcome == nil {
 			return
@@ -780,16 +821,10 @@ func commandObserved(ctx context.Context, root, command string, onOutput func(st
 			outcome.HasExitCode, outcome.ExitCode = true, ps.ExitCode()
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return "Error: " + err.Error()
-	}
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.Command("cmd.exe", "/C", command)
-	} else {
-		cmd = exec.Command("/bin/sh", "-c", command)
 	}
 	cmd.Dir = root
 	var output cappedWriter
