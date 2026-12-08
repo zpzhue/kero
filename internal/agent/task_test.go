@@ -15,6 +15,7 @@ import (
 	"kero/internal/provider"
 	"kero/internal/session"
 	"kero/internal/tools"
+	"kero/internal/worktree"
 )
 
 func taskCall(id, name, args string) map[string]any {
@@ -98,5 +99,24 @@ func TestTaskCancelsReopensAndContinuesWithoutReplay(t *testing.T) {
 		if err != nil || strings.TrimSpace(string(data)) != want {
 			t.Fatalf("%s: got %q (%v)", name, data, err)
 		}
+	}
+}
+
+func TestRecordNativeChangesNeverIncludesFullBackupsInModelContext(t *testing.T) {
+	task, err := session.NewTask("fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	recordChange(&task, worktree.Change{Path: "a.go", Before: "private source before", After: "one"})
+	recordChange(&task, worktree.Change{Path: "a.go", Before: "one", After: "two"})
+	if len(task.Changes) != 1 || task.Changes[0].Before != "private source before" || task.Changes[0].After != "two" {
+		t.Fatal("incorrect collapsed replacement")
+	}
+	if strings.Contains(taskContext(task), "private source") {
+		t.Fatal("local backup added to provider request")
+	}
+	recordChange(&task, worktree.Change{Path: "a.go", Before: "changed between edits", After: "three"})
+	if !task.ChangesIncomplete {
+		t.Fatal("interleaved edit was not noted")
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"kero/internal/provider"
+	"kero/internal/worktree"
 )
 
 const maxOutput = 64 * 1024
@@ -142,11 +143,12 @@ type arguments struct {
 
 // Workspace retains file snapshots for one session. Its zero value is ready to use.
 type Workspace struct {
-	mu            sync.Mutex
-	snapshots     map[string]fileSnapshot
-	protected     map[string]struct{}
-	child         bool
-	allowedWrites map[string]struct{}
+	mu             sync.Mutex
+	snapshots      map[string]fileSnapshot
+	protected      map[string]struct{}
+	child          bool
+	allowedWrites  map[string]struct{}
+	changeObserver func(worktree.Change)
 }
 
 // ProtectPaths configures paths native editors must not overwrite.
@@ -664,6 +666,9 @@ func (w *Workspace) editMany(ctx context.Context, fsroot *os.Root, root, path, r
 	}
 	if err != nil {
 		return "Error: " + err.Error()
+	}
+	if !creating {
+		w.observeChange(label, original, updated)
 	}
 	return "Edit applied.\n" + bounded(preview)
 }

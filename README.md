@@ -325,3 +325,19 @@ requests need approval in Ask/Workspace mode and are unavailable in Plan and
 in subagents. Go tooling runs without network downloads, so dependencies
 must already be cached. Diagnostics are not tests: review the isolated diff,
 then use the normal approved test command before applying any child changes.
+
+### Review, apply, and undo changes
+
+After an isolated writing task, use `kero changes review <child-worktree>`
+to recheck its recorded diff. `kero changes apply <child-worktree>` explicitly
+applies that reviewed version and prints the session ID for
+`kero changes undo <session-id>`. It does not merge, stage, or run tests.
+Conflicted paths fail the batch before writing; if a file changes during
+application, Kero stops and reports the already-applied replacements.
+
+In the TUI, `/task-diff` and `/undo-task` review or revert existing-file
+replacements recorded by native edit tools for the latest task. `kero changes
+task <session-id>` shows the same record. Undo rejects staged or subsequently
+changed files. Shell edits, newly created/deleted files, file-mode changes,
+and oversized backups are not covered. The review copies are kept locally
+in the session log, not added to the model's task context.

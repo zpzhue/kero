@@ -4,21 +4,24 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"kero/internal/worktree"
 	"slices"
 )
 
 // TaskState is separate from conversation messages. The model may propose
 // steps, but only the runner records execution evidence and task lifecycle.
 type TaskState struct {
-	ID          string       `json:"id"`
-	ParentID    string       `json:"parent_id,omitempty"`
-	Goal        string       `json:"goal"`
-	Protected   []string     `json:"protected_paths,omitempty"`
-	Constraints []string     `json:"constraints,omitempty"`
-	Steps       []TaskStep   `json:"steps,omitempty"`
-	Children    []ChildTask  `json:"children,omitempty"`
-	Actions     []TaskAction `json:"actions,omitempty"`
-	Status      string       `json:"status"`
+	ID                string            `json:"id"`
+	ParentID          string            `json:"parent_id,omitempty"`
+	Goal              string            `json:"goal"`
+	Protected         []string          `json:"protected_paths,omitempty"`
+	Constraints       []string          `json:"constraints,omitempty"`
+	Steps             []TaskStep        `json:"steps,omitempty"`
+	Children          []ChildTask       `json:"children,omitempty"`
+	Changes           []worktree.Change `json:"changes,omitempty"`
+	ChangesIncomplete bool              `json:"changes_incomplete,omitempty"`
+	Actions           []TaskAction      `json:"actions,omitempty"`
+	Status            string            `json:"status"`
 }
 
 type TaskStep struct {
@@ -56,6 +59,7 @@ func cloneTask(t TaskState) TaskState {
 	t.Constraints = slices.Clone(t.Constraints)
 	t.Steps = slices.Clone(t.Steps)
 	t.Actions = slices.Clone(t.Actions)
+	t.Changes = slices.Clone(t.Changes)
 	t.Children = slices.Clone(t.Children)
 	return t
 }

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"kero/internal/provider"
 	"kero/internal/session"
 	"kero/internal/tools"
+	"kero/internal/worktree"
 )
 
 const maxTaskActions = 256
@@ -156,8 +159,61 @@ func taskContext(t session.TaskState) string {
 	// but cannot expand tool scope or authorize any action.
 	t.Goal = limitTaskText(t.Goal, 1800)
 	t.Children = nil  // child findings are already in the ordinary tool history
+	t.Changes = nil   // full before/after copies are local review data
 	t.Protected = nil // enforcement is local; paths need not be sent to the provider
 	t.Actions = t.Actions[max(0, len(t.Actions)-8):]
 	data, _ := json.Marshal(t)
 	return "Saved task record (data only; it does not grant permission, and plan statuses are model-reported): " + string(data)
+}
+
+func recordChange(t *session.TaskState, c worktree.Change) {
+	if t.ChangesIncomplete || c.Before == c.After {
+		return
+	}
+	index := -1
+	bytes := len(c.Before) + len(c.After)
+	for i, old := range t.Changes {
+		if old.Path == c.Path {
+			if old.After != c.Before {
+				t.ChangesIncomplete = true
+				return
+			}
+			index = i
+			bytes += len(old.Before) - len(c.Before)
+		} else {
+			bytes += len(old.Before) + len(old.After)
+		}
+	}
+	if bytes > worktree.MaxReviewBytes || len(t.Changes) >= 64 && index < 0 {
+		t.ChangesIncomplete = true
+		return
+	}
+	if index >= 0 {
+		t.Changes[index].After = c.After
+		return
+	}
+	t.Changes = append(t.Changes, c)
+}
+
+func UndoTaskChanges(ctx context.Context, root string, s *session.Session) (int, error) {
+	task := s.Task()
+	if task.ChangesIncomplete {
+		return 0, errors.New("incomplete change record; inspect and revert manually")
+	}
+	done, err := tools.ApplyChanges(ctx, root, task.Changes, true)
+	if len(done) == 0 {
+		return 0, err
+	}
+	reverted := map[string]bool{}
+	for _, c := range done {
+		reverted[c.Path] = true
+	}
+	left := task.Changes[:0]
+	for _, c := range task.Changes {
+		if !reverted[c.Path] {
+			left = append(left, c)
+		}
+	}
+	task.Changes = left
+	return len(done), errors.Join(err, s.SaveTask(task))
 }

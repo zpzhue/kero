@@ -146,6 +146,11 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 		}
 	}
 
+	if track && r.Workspace != nil {
+		r.Workspace.TrackChanges(func(c worktree.Change) { recordChange(&task, c) })
+		defer r.Workspace.TrackChanges(nil)
+	}
+
 	prompt := systemPrompt
 	definitions := tools.DefinitionsForWorkspace(r.Permission, r.Root)
 	if track {

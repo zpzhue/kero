@@ -14,6 +14,7 @@ const maxPreviewFiles = 8
 type plannedFile struct {
 	requested, resolved, rel string
 	before                   fileSnapshot
+	original                 []byte
 	updated                  []byte
 }
 
@@ -78,6 +79,7 @@ func (w *Workspace) multiEdit(ctx context.Context, root string, files []fileEdit
 			return fmt.Sprintf("Error: multi-file edit stopped: %v\nApplied: %s\nNot applied: %s", err, strings.Join(applied, ", "), strings.Join(remaining, ", "))
 		}
 		w.snapshots[f.resolved] = after
+		w.observeChange(f.rel, f.original, f.updated)
 		applied = append(applied, fmt.Sprintf("%q", filepath.ToSlash(f.rel)))
 	}
 	return "Edit applied.\nApplied: " + strings.Join(applied, ", ") + "\n" + preview
@@ -130,7 +132,7 @@ func (w *Workspace) prepareMulti(ctx context.Context, fsroot *os.Root, root stri
 		if err != nil {
 			return nil, "", err
 		}
-		plan = append(plan, plannedFile{requested: file.Path, resolved: resolved, rel: rel, before: before, updated: updated})
+		plan = append(plan, plannedFile{requested: file.Path, resolved: resolved, rel: rel, before: before, original: original, updated: updated})
 		fmt.Fprintf(&preview, "\nFile %q\n%s", filepath.ToSlash(rel), diff)
 		if preview.Len() > maxOutput/2 {
 			return nil, "", fmt.Errorf("preview exceeds 32 KiB; split the request")

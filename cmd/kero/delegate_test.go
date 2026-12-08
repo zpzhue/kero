@@ -112,4 +112,49 @@ func TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent(t *testing.T)
 			t.Fatalf("%s: %q (%v)", name, b, err)
 		}
 	}
+	ctx := context.Background()
+	out.Reset()
+	if err := runChanges(ctx, []string{"review", dest}, parent, &out); err != nil || !strings.Contains(out.String(), "+new-a") {
+		t.Fatalf("review: %v, %s", err, &out)
+	}
+	write("a.txt", "a user edit after delegation\n")
+	if err := runChanges(ctx, []string{"apply", dest}, parent, &out); err == nil {
+		t.Fatal("overwrote user's intervening edit")
+	}
+	if got := git("diff", "--name-only"); got != "a.txt\n" {
+		t.Fatalf("failed batch touched another file: %q", got)
+	}
+	write("a.txt", "old\n")
+	write("scratch.txt", "keep untracked\n")
+	out.Reset()
+	if err := runChanges(ctx, []string{"apply", dest}, parent, &out); err != nil {
+		t.Fatalf("apply: %v, %s", err, &out)
+	}
+	_, receipt, ok := strings.Cut(out.String(), "Undo session: ")
+	if !ok {
+		t.Fatal("missing undo receipt")
+	}
+	receipt = strings.TrimSpace(receipt)
+	write("b.txt", "my later edit\n")
+	if err := runChanges(ctx, []string{"undo", receipt}, parent, &out); err == nil {
+		t.Fatal("undo overwrote later work")
+	}
+	b, err := os.ReadFile(filepath.Join(parent, "a.txt"))
+	if err != nil || string(b) != "new-a\n" {
+		t.Fatal("conflicted undo was not all-preflight")
+	}
+	write("b.txt", "new-b\n")
+	if err := runChanges(ctx, []string{"undo", receipt}, parent, &out); err != nil {
+		t.Fatal(err)
+	}
+	if git("diff", "--cached") != before || git("diff", "--name-only") != "" || git("ls-files", "--others", "--exclude-standard") != "scratch.txt\n" {
+		t.Fatal("application/undo changed the user's work")
+	}
+	if err := os.WriteFile(filepath.Join(dest, "a.txt"), []byte("edited after review"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runChanges(ctx, []string{"apply", dest}, parent, &out); err == nil {
+		t.Fatal("applied a moved review")
+	}
+
 }

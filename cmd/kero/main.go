@@ -34,6 +34,15 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "changes" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		root, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		return runChanges(ctx, os.Args[2:], root, os.Stdout)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "go" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()

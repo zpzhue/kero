@@ -21,6 +21,8 @@ import (
 const helpText = "**Commands**\n\n" +
 	"- /help — show this help\n" +
 	"- /diff — view staged, unstaged, and untracked Git changes\n" +
+	"- /task-diff — view native replacements recorded for this task\n" +
+	"- /undo-task — undo unchanged native replacements\n" +
 	"- /task — show the saved task plan and observed results\n" +
 	"- /delegate-write <new-worktree> <file[,file...]> -- <task> — isolated writing task, never merges\n" +
 	"- /continue — resume an unfinished task without replaying commands\n" +
@@ -61,6 +63,28 @@ func (m *Model) command(text string) tea.Cmd {
 			defer cancel()
 			result, err := worktree.Diff(ctx, root)
 			return diffResultMsg{sessionID: id, result: result, err: err}
+		}
+	case text == "/task-diff":
+		t := m.sess.Task()
+		if t.ChangesIncomplete {
+			m.addSystem("Partial change record. Not safe to undo automatically.")
+		}
+		if len(t.Changes) == 0 {
+			m.addSystem("No recorded existing-file replacements.")
+		} else {
+			m.addSystem(terminal.Safe(tools.DiffChanges(t.Changes)))
+		}
+	case text == "/undo-task":
+		if m.busy || m.runner.Permission == "plan" {
+			m.addSystem("Undo requires an idle session outside Plan mode.")
+			return nil
+		}
+		ctx, stop := context.WithTimeout(context.Background(), 8*time.Second)
+		n, err := agent.UndoTaskChanges(ctx, m.root, m.sess)
+		stop()
+		m.addSystem(fmt.Sprintf("Reverted %d recorded replacement(s).", n))
+		if err != nil {
+			m.addSystem(terminal.Safe(err.Error()))
 		}
 	case text == "/task":
 		task := m.sess.Task()

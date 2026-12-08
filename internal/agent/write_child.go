@@ -62,6 +62,9 @@ func (r *Runner) DelegateWrite(parent context.Context, root string, spec WriteDe
 		return out.String(), errors.Join(runErr, err)
 	}
 	if len(snapshot.Paths) > 0 {
+		if err := d.SaveReview(inspect, root, snapshot); err != nil {
+			return out.String(), errors.Join(runErr, err)
+		}
 		fmt.Fprintf(&out, "Observed paths: %s\nReview diff (not merged):\n%s\n", strings.Join(snapshot.Paths, ", "), snapshot.Patch)
 	} else if runErr == nil {
 		runErr = errors.New("no delegated edit was observed")

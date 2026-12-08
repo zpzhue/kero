@@ -27,6 +27,8 @@ var slashDescriptions = map[string]string{
 	"/permission ask":  "require approval for edits and commands",
 	"/sessions":        "choose another session for this workspace",
 	"/diff":            "show current Git changes without editing",
+	"/task-diff":       "view this task’s recorded changes",
+	"/undo-task":       "revert unchanged native replacements",
 	"/task":            "show saved task progress",
 	"/delegate-write":  "edit exact files in a separate worktree",
 	"/continue":        "resume an unfinished task",

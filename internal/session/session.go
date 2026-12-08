@@ -223,9 +223,11 @@ func (s *Session) load(root string) ([]provider.Message, error) {
 			s.pending = pending
 			messages = append(messages, message)
 		case "task_state":
-			if err := json.Unmarshal(e.Data, &s.task); err != nil || s.task.ID == "" {
+			var state TaskState
+			if err := json.Unmarshal(e.Data, &state); err != nil || state.ID == "" {
 				return nil, errors.New("invalid saved task state")
 			}
+			s.task = state
 		case "model_selection":
 			var selection struct {
 				Profile string `json:"profile"`
