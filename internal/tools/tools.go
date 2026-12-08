@@ -116,6 +116,7 @@ type Workspace struct {
 	mu        sync.Mutex
 	snapshots map[string]fileSnapshot
 	protected map[string]struct{}
+	child     bool
 }
 
 // ProtectPaths configures paths native editors must not overwrite.
@@ -265,7 +266,7 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 	case "read_file":
 		return w.read(fsroot, root, path, args.StartLine, args.EndLine)
 	case "find_go_symbol":
-		return goSymbols(ctx, fsroot, root, path, args.Symbol)
+		return goSymbols(ctx, fsroot, root, path, args.Symbol, w != nil && w.child)
 	case "search":
 		if args.Query == "" {
 			return "Error: query is required"
@@ -279,7 +280,7 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 			}
 			match = pattern.Match
 		}
-		return search(ctx, fsroot, root, path, match)
+		return search(ctx, fsroot, root, path, match, w != nil && w.child)
 	case "edit_file_batch":
 		if w.pathProtected(path) {
 			return "Error: existing workspace change is protected; work in a clean copy"
@@ -474,7 +475,7 @@ func list(fsroot *os.Root, root, path string) string {
 	return bounded(out.String())
 }
 
-func search(ctx context.Context, fsroot *os.Root, root, path string, match func([]byte) bool) string {
+func search(ctx context.Context, fsroot *os.Root, root, path string, match func([]byte) bool, omitHidden bool) string {
 	var out strings.Builder
 	start, err := filepath.Rel(root, path)
 	if err != nil {
@@ -507,7 +508,7 @@ func search(ctx context.Context, fsroot *os.Root, root, path string, match func(
 		for len(ignores) > 0 && !strings.HasPrefix(p, ignores[len(ignores)-1].base) {
 			ignores = ignores[:len(ignores)-1]
 		}
-		if d.Name() == ".git" || ignored(ignores, p, d.IsDir()) {
+		if d.Name() == ".git" || (omitHidden && d.Name() != "." && strings.HasPrefix(d.Name(), ".")) || ignored(ignores, p, d.IsDir()) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}

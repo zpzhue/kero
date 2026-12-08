@@ -134,6 +134,12 @@ func Open(id, root string) (*Session, []provider.Message, error) {
 	if s.task.Status == "running" {
 		task := s.Task()
 		task.Status = "interrupted"
+		for i := range task.Children {
+			if task.Children[i].Status == "running" {
+				task.Children[i].Status = "interrupted"
+				task.Children[i].Result = "No child result was recorded before interruption"
+			}
+		}
 		if err := s.SaveTask(task); err != nil {
 			return fail(err)
 		}

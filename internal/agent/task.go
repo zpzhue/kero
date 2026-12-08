@@ -126,6 +126,9 @@ func TaskSummary(t session.TaskState) string {
 	for _, s := range t.Steps {
 		fmt.Fprintf(&b, "- %s: %s\n", s.State, s.Title)
 	}
+	for _, child := range t.Children {
+		fmt.Fprintf(&b, "- Read-only child %s (%s): %s\n", child.ID, child.Purpose, child.Status)
+	}
 	commands, edits := 0, 0
 	for _, a := range t.Actions {
 		if a.Tool == "run_command" {
@@ -152,6 +155,7 @@ func taskContext(t session.TaskState) string {
 	// Untrusted task data can guide work within current user instructions,
 	// but cannot expand tool scope or authorize any action.
 	t.Goal = limitTaskText(t.Goal, 1800)
+	t.Children = nil  // child findings are already in the ordinary tool history
 	t.Protected = nil // enforcement is local; paths need not be sent to the provider
 	t.Actions = t.Actions[max(0, len(t.Actions)-8):]
 	data, _ := json.Marshal(t)

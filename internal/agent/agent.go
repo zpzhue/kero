@@ -145,6 +145,9 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 	definitions := tools.DefinitionsForMode(r.Permission)
 	if track {
 		definitions = append(definitions, taskPlanTool())
+		if r.Permission != "plan" && len(task.Children) < childLimit {
+			definitions = append(definitions, childTool())
+		}
 		prompt += "\nFor multi-step tasks use update_task_plan to keep track of constraints and progress. Steps are your proposed progress, not proof of tool execution."
 	}
 	if r.Permission == "plan" {
@@ -281,6 +284,12 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 					if err := r.Session.SaveTask(task); err != nil {
 						return err
 					}
+				}
+			case track && r.Permission != "plan" && call.Function.Name == "delegate_readonly":
+				var childErr error
+				result, childErr = r.runChild(ctx, &task, call.Function.Arguments)
+				if childErr != nil {
+					return childErr
 				}
 			case track && action.Tool != "" && alreadyRecorded:
 				result = "Error: matching action has recorded or unknown side effects from before resume; inspect the workspace instead of replaying it"

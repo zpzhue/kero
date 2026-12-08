@@ -14,7 +14,7 @@ import (
 
 // goSymbols works without starting a process or downloading modules. Its
 // reference results are spelling matches, never asserted to be semantic uses.
-func goSymbols(ctx context.Context, fsroot *os.Root, root, path, name string) string {
+func goSymbols(ctx context.Context, fsroot *os.Root, root, path, name string, omitHidden bool) string {
 	if name == "_" || !token.IsIdentifier(name) {
 		return "Error: symbol must be a Go identifier"
 	}
@@ -60,7 +60,7 @@ func goSymbols(ctx context.Context, fsroot *os.Root, root, path, name string) st
 		for len(ignores) > 0 && !strings.HasPrefix(p, ignores[len(ignores)-1].base) {
 			ignores = ignores[:len(ignores)-1]
 		}
-		if entry.Name() == ".git" || ignored(ignores, p, entry.IsDir()) {
+		if entry.Name() == ".git" || (omitHidden && entry.Name() != "." && strings.HasPrefix(entry.Name(), ".")) || ignored(ignores, p, entry.IsDir()) {
 			if entry.IsDir() {
 				return fs.SkipDir
 			}

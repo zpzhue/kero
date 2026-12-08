@@ -16,6 +16,7 @@ type TaskState struct {
 	Protected   []string     `json:"protected_paths,omitempty"`
 	Constraints []string     `json:"constraints,omitempty"`
 	Steps       []TaskStep   `json:"steps,omitempty"`
+	Children    []ChildTask  `json:"children,omitempty"`
 	Actions     []TaskAction `json:"actions,omitempty"`
 	Status      string       `json:"status"`
 }
@@ -23,6 +24,16 @@ type TaskState struct {
 type TaskStep struct {
 	Title string `json:"title"`
 	State string `json:"state"`
+}
+
+type ChildTask struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parent_id"`
+	Purpose  string `json:"purpose"`
+	Path     string `json:"path"`
+	Question string `json:"question"`
+	Status   string `json:"status"`
+	Result   string `json:"result,omitempty"`
 }
 
 type TaskAction struct {
@@ -45,6 +56,7 @@ func cloneTask(t TaskState) TaskState {
 	t.Constraints = slices.Clone(t.Constraints)
 	t.Steps = slices.Clone(t.Steps)
 	t.Actions = slices.Clone(t.Actions)
+	t.Children = slices.Clone(t.Children)
 	return t
 }
 
