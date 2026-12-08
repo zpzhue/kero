@@ -99,7 +99,13 @@ func ApplyChanges(ctx context.Context, root string, changes []worktree.Change, u
 			c.Before, c.After = c.After, c.Before
 		}
 		data, info, err := readFile(fsroot, root, path)
-		if err != nil || string(data) != c.Before {
+		if err != nil {
+			return nil, fmt.Errorf("cannot verify %q; no changes applied", c.Path)
+		}
+		if !undo {
+			c = withCheckoutLineEndings(c, string(data))
+		}
+		if string(data) != c.Before {
 			return nil, fmt.Errorf("content changed in %q; no changes applied", c.Path)
 		}
 		if c.Before == c.After {
@@ -117,4 +123,29 @@ func ApplyChanges(ctx context.Context, root string, changes []worktree.Change, u
 		applied = append(applied, t.change)
 	}
 	return applied, nil
+}
+
+// Compare only the LF/CRLF representation of a clean checked-out file. Git
+// stores text canonically even when a checkout uses CRLF. Record the exact
+// bytes we actually replaced so undo never normalizes a later user edit.
+func withCheckoutLineEndings(c worktree.Change, current string) worktree.Change {
+	currentKind := newlineKinds([]byte(current))
+	beforeKind := newlineKinds([]byte(c.Before))
+	afterKind := newlineKinds([]byte(c.After))
+	if currentKind != 1 && currentKind != 2 {
+		return c
+	}
+	if beforeKind > 2 || afterKind > 2 {
+		return c
+	}
+	logical := func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+	if logical(current) != logical(c.Before) {
+		return c
+	}
+	c.Before = current
+	c.After = logical(c.After)
+	if currentKind == 2 {
+		c.After = strings.ReplaceAll(c.After, "\n", "\r\n")
+	}
+	return c
 }

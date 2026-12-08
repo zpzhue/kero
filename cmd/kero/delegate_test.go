@@ -18,15 +18,27 @@ import (
 )
 
 func TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent(t *testing.T) {
+	for _, mode := range []string{"lf", "crlf"} {
+		t.Run(mode, func(t *testing.T) { testDelegateCheckout(t, mode == "crlf") })
+	}
+}
+
+func testDelegateCheckout(t *testing.T, crlf bool) {
+	checkoutBytes := func(text string) string {
+		if crlf {
+			return strings.ReplaceAll(text, "\n", "\r\n")
+		}
+		return text
+	}
 	parent := t.TempDir()
 	dest := filepath.Join(t.TempDir(), "child")
 	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(parent, name), []byte(content), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(parent, name), []byte(checkoutBytes(content)), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	git := func(args ...string) string {
-		cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"}, args...)...)
+		cmd := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
 		cmd.Dir = parent
 		b, err := cmd.CombinedOutput()
 		if err != nil {
@@ -35,6 +47,11 @@ func TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent(t *testing.T)
 		return string(b)
 	}
 	git("init", "-q")
+	autocrlf := "false"
+	if crlf {
+		autocrlf = "true"
+	}
+	git("config", "core.autocrlf", autocrlf)
 	for _, name := range []string{"a.txt", "b.txt", "protected.txt"} {
 		write(name, "old\n")
 	}
@@ -108,7 +125,7 @@ func TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent(t *testing.T)
 	}
 	for name, want := range map[string]string{"a.txt": "new-a\n", "b.txt": "new-b\n", "protected.txt": "old\n"} {
 		b, err := os.ReadFile(filepath.Join(dest, name))
-		if err != nil || string(b) != want {
+		if err != nil || string(b) != checkoutBytes(want) {
 			t.Fatalf("%s: %q (%v)", name, b, err)
 		}
 	}
@@ -145,7 +162,7 @@ func TestDelegateEditsTwoFilesWithoutGrantingShellOrTouchingParent(t *testing.T)
 		t.Fatal("undo overwrote later work")
 	}
 	b, err := os.ReadFile(filepath.Join(parent, "a.txt"))
-	if err != nil || string(b) != "new-a\n" {
+	if err != nil || string(b) != checkoutBytes("new-a\n") {
 		t.Fatal("conflicted undo was not all-preflight")
 	}
 	write("b.txt", "new-b\n")

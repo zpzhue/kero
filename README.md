@@ -332,7 +332,7 @@ After an isolated writing task, use `kero changes review <child-worktree>`
 to recheck its recorded diff. `kero changes apply <child-worktree>` explicitly
 applies that reviewed version and prints the session ID for
 `kero changes undo <session-id>`. It does not merge, stage, or run tests.
-Conflicted paths fail the batch before writing; if a file changes during
+Clean LF/CRLF checkout differences are normalized for comparison while preserving the target file’s line endings. Conflicted paths fail the batch before writing; if a file changes during
 application, Kero stops and reports the already-applied replacements.
 
 In the TUI, `/task-diff` and `/undo-task` review or revert existing-file
