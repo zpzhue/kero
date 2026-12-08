@@ -70,6 +70,7 @@ type Runner struct {
 	Limits     func(context.Context) modelinfo.Limits
 	Messages   []provider.Message
 	TrackTask  bool
+	Metrics    TurnMetrics
 }
 
 // Send appends a user message and runs the tool loop until the model stops
@@ -97,6 +98,10 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 	if emit == nil {
 		emit = func(Event) {}
 	}
+	r.Metrics = TurnMetrics{}
+	turnStarted := time.Now()
+	seenReads := map[string]bool{}
+	defer func() { r.Metrics.Elapsed = time.Since(turnStarted) }()
 	var task session.TaskState
 	var previousActions map[string]struct{}
 	track := r.TrackTask || resume
@@ -216,6 +221,7 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 		}
 		emit(Event{Kind: EventRequestStart})
 
+		r.Metrics.ModelRequests++
 		reply, err := r.Client.Chat(ctx, prepared, definitions, func(delta string) {
 			emit(Event{Kind: EventDelta, Text: delta})
 		})
@@ -232,6 +238,14 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 		}
 		fingerprint := sha256.New()
 		for index, call := range reply.ToolCalls {
+			r.Metrics.ToolRequests++
+			if call.Function.Name == "read_file" {
+				k := actionKey(call.Function.Arguments)
+				if seenReads[k] {
+					r.Metrics.RepeatedReadRequests++
+				}
+				seenReads[k] = true
+			}
 			start := Event{Kind: EventToolStart, Tool: call.Function.Name, Index: index + 1, Count: len(reply.ToolCalls)}
 			if call.Function.Name == "run_command" {
 				commandCount++
@@ -289,6 +303,9 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 					}
 				}
 			}
+			if action.Tool != "" && action.Tool != "run_command" && strings.HasPrefix(result, "Error:") {
+				r.Metrics.EditFailures++
+			}
 			emit(Event{Kind: EventToolResult, Text: result, Duration: time.Since(execStart), Outcome: outcome})
 			toolMessage := provider.Message{Role: "tool", ToolCallID: call.ID, Content: result}
 			if err := r.Session.AppendMessage(toolMessage); err != nil {
@@ -318,7 +335,7 @@ func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm
 // Client builds a provider client for a configured profile, reading the API
 // key from its environment variable when one is configured.
 func Client(profile config.Profile) (provider.Client, error) {
-	c := provider.Client{BaseURL: profile.BaseURL, Model: profile.Model}
+	c := provider.Client{BaseURL: profile.BaseURL, Model: profile.Model, NonStreaming: profile.NonStreaming}
 	if profile.APIKeyEnv != "" {
 		c.APIKey = os.Getenv(profile.APIKeyEnv)
 		if c.APIKey == "" {

@@ -130,6 +130,11 @@ func (m *Model) statusText() string {
 	default:
 		b.WriteString("- Next selection: default profile\n")
 	}
+	if !m.busy && m.runner.Metrics.ModelRequests > 0 {
+		result := m.runner.Metrics
+		fmt.Fprintf(&b, "- Last turn: %d model requests, %d tool requests, %d identical reads repeated, %d edit failures (%s)\n",
+			result.ModelRequests, result.ToolRequests, result.RepeatedReadRequests, result.EditFailures, result.Elapsed.Round(time.Millisecond))
+	}
 	if m.lastRequest == "" {
 		b.WriteString("- No model request since this session was opened\n")
 	} else {

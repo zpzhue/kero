@@ -66,18 +66,22 @@ func checkDoctor(ctx context.Context, c provider.Client, out io.Writer) error {
 	modelState, message := doctorModels(ctx, c)
 	fmt.Fprintf(out, "%s  Model list: %s\n", modelState, message)
 
+	mode := "Streaming"
+	if c.NonStreaming {
+		mode = "JSON response"
+	}
 	plain, err := c.Chat(ctx, []provider.Message{{Role: "user", Content: "Reply with the single word READY."}}, nil, nil)
 	if err != nil {
-		fmt.Fprintf(out, "FAIL  Streaming: %s\n", doctorChatError(err))
-		fmt.Fprintln(out, "SKIP  Tool call: streaming request did not succeed")
+		fmt.Fprintf(out, "FAIL  %s: %s\n", mode, doctorChatError(err))
+		fmt.Fprintln(out, "SKIP  Tool call: text request did not succeed")
 		return errors.New("provider self-check failed")
 	}
 	if strings.TrimSpace(plain.Content) == "" || len(plain.ToolCalls) != 0 {
-		fmt.Fprintln(out, "FAIL  Streaming: expected a text reply without tool calls")
+		fmt.Fprintf(out, "FAIL  %s: expected a text reply without tool calls\n", mode)
 		fmt.Fprintln(out, "SKIP  Tool call: text check did not succeed")
 		return errors.New("provider self-check failed")
 	}
-	fmt.Fprintln(out, "OK    Streaming: received a complete text reply")
+	fmt.Fprintf(out, "OK    %s: received a complete text reply\n", mode)
 
 	echo := provider.Tool{Type: "function", Function: provider.ToolDefinition{
 		Name: doctorEcho, Description: "A synthetic probe. Return the supplied value unchanged.",

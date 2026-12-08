@@ -246,3 +246,7 @@ Use `/task` to see the saved goal, model-reported plan, and executor-observed ch
 ### Keep existing work separate
 
 In the TUI, `/diff` reads staged and unstaged Git changes and lists untracked names. It does not stage, write, or call the model. At the start of a Git-backed task, native edit tools protect already dirty paths. This is not enforcement for shell commands, and it cannot detect every concurrent external change. For isolation from existing uncommitted files, run `kero worktree ../kero-task` with a new path outside the checkout and launch Kero from that detached workspace. A worktree is not a shell sandbox.
+
+### Provider compatibility and regression measurements
+
+The default is streaming. If a compatible endpoint only supports full JSON chat responses, set `"non_streaming": true` on its named profile and run `kero doctor --profile <name>`. Both modes validate tool calls before dispatch. There is no implicit retry or provider/model switch. `/status` shows request, tool, repeated-read, edit-failure and time counters from the last completed turn. To use the opt-in live fixture against a JSON-only endpoint, set `KERO_E2E_NON_STREAMING=1` with that endpoint's normal fixture variables.

@@ -43,10 +43,11 @@ type ToolDefinition struct {
 }
 
 type Client struct {
-	BaseURL    string
-	APIKey     string
-	Model      string
-	HTTPClient *http.Client
+	BaseURL      string
+	APIKey       string
+	Model        string
+	HTTPClient   *http.Client
+	NonStreaming bool
 }
 
 // StatusError records an HTTP rejection separately from stream failures.
@@ -68,7 +69,7 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 		Messages []Message `json:"messages"`
 		Tools    []Tool    `json:"tools,omitempty"`
 		Stream   bool      `json:"stream"`
-	}{c.Model, messages, tools, true})
+	}{c.Model, messages, tools, !c.NonStreaming})
 	if err != nil {
 		return result, fmt.Errorf("encode chat request: %w", err)
 	}
@@ -78,7 +79,11 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 		return result, fmt.Errorf("create chat request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
+	if c.NonStreaming {
+		req.Header.Set("Accept", "application/json")
+	} else {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
@@ -97,6 +102,10 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 			return result, fmt.Errorf("chat request returned %s: %w", resp.Status, readErr)
 		}
 		return result, &StatusError{Code: resp.StatusCode, Status: resp.Status, Detail: strings.TrimSpace(string(data))}
+	}
+
+	if c.NonStreaming {
+		return readJSONReply(ctx, resp.Body, onText)
 	}
 
 	result.Role = "assistant"
@@ -231,23 +240,10 @@ func (c *Client) Chat(ctx context.Context, messages []Message, tools []Tool, onT
 	}
 	sort.Ints(indices)
 	for _, index := range indices {
-		call := calls[index]
-		if strings.TrimSpace(call.ID) == "" {
-			return Message{}, errors.New("chat stream ended with an incomplete tool call: missing call ID")
-		}
-		if strings.TrimSpace(call.Function.Name) == "" {
-			return Message{}, errors.New("chat stream ended with an incomplete tool call: missing function name")
-		}
-		// Some compatible servers omit finish_reason or terminate with
-		// [DONE], so validate the assembled arguments themselves. JSON
-		// whitespace is ASCII-only: trim exactly those bytes and validate the
-		// raw bytes that will be returned, not a Unicode-trimmed copy.
-		raw := call.Function.Arguments
-		args := strings.Trim(raw, " \t\r\n")
-		if args == "" || args[0] != '{' || !json.Valid([]byte(raw)) {
-			return Message{}, fmt.Errorf("chat stream ended with an incomplete tool call %q: arguments must be a JSON object", call.Function.Name)
-		}
-		result.ToolCalls = append(result.ToolCalls, *call)
+		result.ToolCalls = append(result.ToolCalls, *calls[index])
+	}
+	if err := validateCalls(result.ToolCalls, "chat stream"); err != nil {
+		return Message{}, err
 	}
 	return result, nil
 }
