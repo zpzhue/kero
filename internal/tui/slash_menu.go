@@ -26,6 +26,8 @@ var slashDescriptions = map[string]string{
 	"/permission plan": "restrict this session to file inspection",
 	"/permission ask":  "require approval for edits and commands",
 	"/sessions":        "choose another session for this workspace",
+	"/task":            "show saved task progress",
+	"/continue":        "resume an unfinished task",
 	"/status":          "session, workspace, model, and permission",
 }
 

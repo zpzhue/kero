@@ -17,6 +17,8 @@ import (
 
 const helpText = "**Commands**\n\n" +
 	"- /help — show this help\n" +
+	"- /task — show the saved task plan and observed results\n" +
+	"- /continue — resume an unfinished task without replaying commands\n" +
 	"- /status — session, workspace, model, and permission status\n" +
 	"- /permission plan|ask — set this session’s permission when idle\n" +
 	"- /models — list configured model profiles\n" +
@@ -47,6 +49,20 @@ func (m *Model) command(text string) tea.Cmd {
 		m.addSystem(helpText)
 	case text == "/status":
 		m.addSystem(m.statusText())
+	case text == "/task":
+		task := m.sess.Task()
+		if task.ID == "" {
+			m.addSystem("No saved task in this session.")
+		} else {
+			m.addSystem(terminal.Safe(agent.TaskSummary(task)))
+		}
+	case text == "/continue":
+		task := m.sess.Task()
+		if task.ID == "" || task.Status == "finished" {
+			m.addSystem("No unfinished task to continue.")
+		} else {
+			return m.startTurn("Continue the saved task", true)
+		}
 	case isPermissionCommand(text):
 		m.selectPermission(strings.TrimSpace(strings.TrimPrefix(text, "/permission")))
 	case text == "/models":

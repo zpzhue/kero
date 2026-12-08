@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -67,6 +68,7 @@ type Runner struct {
 	Window     int
 	Limits     func(context.Context) modelinfo.Limits
 	Messages   []provider.Message
+	TrackTask  bool
 }
 
 // Send appends a user message and runs the tool loop until the model stops
@@ -81,12 +83,49 @@ func (r *Runner) Send(ctx context.Context, text string, emit func(Event), confir
 
 // SendWithApproval exposes the executor-validated scope to interactive clients.
 func (r *Runner) SendWithApproval(ctx context.Context, text string, emit func(Event), confirm func(tools.ApprovalRequest) bool) error {
+	return r.run(ctx, text, emit, confirm, false)
+}
+
+// Continue resumes an unfinished task in the current session. It never
+// dispatches historical tool calls.
+func (r *Runner) Continue(ctx context.Context, emit func(Event), confirm func(tools.ApprovalRequest) bool) error {
+	return r.run(ctx, "Continue the saved task from the recorded progress. Re-check any uncertain side effects without repeating them.", emit, confirm, true)
+}
+
+func (r *Runner) run(ctx context.Context, text string, emit func(Event), confirm func(tools.ApprovalRequest) bool, resume bool) (runErr error) {
 	if emit == nil {
 		emit = func(Event) {}
+	}
+	var task session.TaskState
+	var previousActions map[string]struct{}
+	track := r.TrackTask || resume
+	if resume {
+		task = r.Session.Task()
+		if task.ID == "" || task.Status == "finished" {
+			return fmt.Errorf("no unfinished task to continue")
+		}
+		task.Status = "running"
+		previousActions = make(map[string]struct{}, len(task.Actions))
+		for _, action := range task.Actions {
+			if action.Outcome != "not run" {
+				previousActions[action.Digest] = struct{}{}
+			}
+		}
+	}
+	if track && !resume {
+		var err error
+		task, err = session.NewTask(text)
+		if err != nil {
+			return err
+		}
 	}
 
 	prompt := systemPrompt
 	definitions := tools.DefinitionsForMode(r.Permission)
+	if track {
+		definitions = append(definitions, taskPlanTool())
+		prompt += "\nFor multi-step tasks use update_task_plan to keep track of constraints and progress. Steps are your proposed progress, not proof of tool execution."
+	}
 	if r.Permission == "plan" {
 		prompt += "\n\nThis turn is read-only. Inspect files and propose a plan; do not claim to have modified files or run commands."
 	}
@@ -103,6 +142,22 @@ func (r *Runner) SendWithApproval(ctx context.Context, text string, emit func(Ev
 		return err
 	}
 	r.Messages = append(r.Messages, message)
+	if track {
+		if err := r.Session.SaveTask(task); err != nil {
+			return err
+		}
+		defer func() {
+			task.Status = "finished"
+			if runErr != nil {
+				task.Status = "interrupted"
+			}
+			if err := r.Session.SaveTask(task); err != nil {
+				runErr = errors.Join(runErr, err)
+				return
+			}
+			emit(Event{Kind: EventNotice, Text: TaskSummary(task)})
+		}()
+	}
 
 	var previous [sha256.Size]byte
 	repeated := 0
@@ -115,6 +170,11 @@ func (r *Runner) SendWithApproval(ctx context.Context, text string, emit func(Ev
 			emit(Event{Kind: EventNotice, Text: fmt.Sprintf("Long task: %d model requests completed; continuing. Cancel to stop.", requestNumber-1)})
 		}
 		request := append([]provider.Message{{Role: "system", Content: prompt}}, r.Messages...)
+		if resume || (track && len(task.Steps) > 0) {
+			// Put the latest structured task with the latest turn, so context
+			// compaction does not treat it as an old, independent exchange.
+			request[0].Content += "\n\n" + taskContext(task)
+		}
 		limits := modelinfo.Limits{Window: r.Window}
 		if r.Limits != nil {
 			limits = r.Limits(ctx)
@@ -180,12 +240,38 @@ func (r *Runner) SendWithApproval(ctx context.Context, text string, emit func(Ev
 				execStart = time.Now()
 				return ok
 			}
-			if ctx.Err() != nil {
+			action := actionFor(call)
+			_, alreadyRecorded := previousActions[action.Digest]
+			switch {
+			case ctx.Err() != nil:
 				result = "Cancelled before execution"
-			} else {
+			case track && call.Function.Name == "update_task_plan":
+				result = updateTaskPlan(&task, call.Function.Arguments)
+				if !strings.HasPrefix(result, "Error:") {
+					if err := r.Session.SaveTask(task); err != nil {
+						return err
+					}
+				}
+			case track && action.Tool != "" && alreadyRecorded:
+				result = "Error: matching action has recorded or unknown side effects from before resume; inspect the workspace instead of replaying it"
+			case track && action.Tool != "" && len(task.Actions) >= maxTaskActions:
+				result = "Error: task action log is full; start a new turn after reviewing the saved evidence"
+			default:
+				if track && action.Tool != "" {
+					task.Actions = append(task.Actions, action)
+					if err := r.Session.SaveTask(task); err != nil {
+						return err
+					}
+				}
 				result, outcome = r.Workspace.ExecuteWithApproval(ctx, r.Root, r.Permission, call, approve, func(text string) {
 					emit(Event{Kind: EventToolOutput, Text: text})
 				})
+				if track && action.Tool != "" {
+					task.Actions[len(task.Actions)-1].Outcome = actionOutcome(action, result, outcome)
+					if err := r.Session.SaveTask(task); err != nil {
+						return err
+					}
+				}
 			}
 			emit(Event{Kind: EventToolResult, Text: result, Duration: time.Since(execStart), Outcome: outcome})
 			toolMessage := provider.Message{Role: "tool", ToolCallID: call.ID, Content: result}

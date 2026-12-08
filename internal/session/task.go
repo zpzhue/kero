@@ -1,0 +1,69 @@
+package session
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"slices"
+)
+
+// TaskState is separate from conversation messages. The model may propose
+// steps, but only the runner records execution evidence and task lifecycle.
+type TaskState struct {
+	ID          string       `json:"id"`
+	ParentID    string       `json:"parent_id,omitempty"`
+	Goal        string       `json:"goal"`
+	Constraints []string     `json:"constraints,omitempty"`
+	Steps       []TaskStep   `json:"steps,omitempty"`
+	Actions     []TaskAction `json:"actions,omitempty"`
+	Status      string       `json:"status"`
+}
+
+type TaskStep struct {
+	Title string `json:"title"`
+	State string `json:"state"`
+}
+
+type TaskAction struct {
+	Tool    string `json:"tool"`
+	Target  string `json:"target"`
+	Digest  string `json:"digest"`
+	Outcome string `json:"outcome"`
+}
+
+func NewTask(goal string) (TaskState, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return TaskState{}, fmt.Errorf("assign task ID: %w", err)
+	}
+	return TaskState{ID: hex.EncodeToString(id[:]), Goal: goal, Status: "running"}, nil
+}
+
+func cloneTask(t TaskState) TaskState {
+	t.Constraints = slices.Clone(t.Constraints)
+	t.Steps = slices.Clone(t.Steps)
+	t.Actions = slices.Clone(t.Actions)
+	return t
+}
+
+func (s *Session) Task() TaskState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cloneTask(s.task)
+}
+
+func (s *Session) SaveTask(t TaskState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		return fmt.Errorf("task requires a saved conversation")
+	}
+	if err := s.checkWritable(); err != nil {
+		return err
+	}
+	if err := s.writeEvent("task_state", t); err != nil {
+		return err
+	}
+	s.task = cloneTask(t)
+	return nil
+}

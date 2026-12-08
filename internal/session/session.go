@@ -44,6 +44,7 @@ type Session struct {
 	pending   []string
 	failed    error
 	selection string
+	task      TaskState
 	closed    bool
 }
 
@@ -130,6 +131,13 @@ func Open(id, root string) (*Session, []provider.Message, error) {
 		}
 		messages = append(messages, message)
 	}
+	if s.task.Status == "running" {
+		task := s.Task()
+		task.Status = "interrupted"
+		if err := s.SaveTask(task); err != nil {
+			return fail(err)
+		}
+	}
 	return s, messages, nil
 }
 
@@ -208,6 +216,10 @@ func (s *Session) load(root string) ([]provider.Message, error) {
 			}
 			s.pending = pending
 			messages = append(messages, message)
+		case "task_state":
+			if err := json.Unmarshal(e.Data, &s.task); err != nil || s.task.ID == "" {
+				return nil, errors.New("invalid saved task state")
+			}
 		case "model_selection":
 			var selection struct {
 				Profile string `json:"profile"`
@@ -349,7 +361,7 @@ func nextPending(pending []string, message provider.Message) ([]string, error) {
 func (s *Session) AppendEvent(kind string, data any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if strings.TrimSpace(kind) == "" || kind == "session" || kind == "message" {
+	if strings.TrimSpace(kind) == "" || kind == "session" || kind == "message" || kind == "task_state" {
 		return errors.New("invalid or reserved session event kind")
 	}
 	if err := s.checkWritable(); err != nil {

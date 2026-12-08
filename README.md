@@ -232,3 +232,7 @@ For a local endpoint such as Jan Desktop, run the test where that server is reac
 ## License
 
 MIT. A `LICENSE` file has not yet been added to the repository.
+
+### Recover an unfinished TUI task
+
+Use `/task` to see the saved goal, model-reported plan, and executor-observed changes and command outcomes. After canceling or reopening the session, `/continue` resumes the unfinished task. It does not dispatch historical calls and rejects identical recorded commands on the resumed turn. An unknown outcome requires inspection, not guessing. A normal new prompt starts a new task.

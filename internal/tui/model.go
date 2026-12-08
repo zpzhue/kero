@@ -138,6 +138,7 @@ func New(opts Options) *Model {
 		runner: &agent.Runner{
 			Session:    opts.Session,
 			Workspace:  new(tools.Workspace),
+			TrackTask:  true,
 			Root:       opts.Root,
 			Permission: opts.Permission,
 			Window:     0,
@@ -392,7 +393,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.input.Reset()
 		m.layout()
 		if m.busy {
-			if isPermissionCommand(text) {
+			if isPermissionCommand(text) || text == "/task" {
 				return m, m.submit(text)
 			}
 			m.queued = append(m.queued, text)
@@ -505,7 +506,15 @@ func (m *Model) submit(text string) tea.Cmd {
 	if strings.HasPrefix(text, "/") {
 		return m.command(text)
 	}
-	decision, err := m.cfg.RouteProfile(text, m.manualProfile)
+	return m.startTurn(text, false)
+}
+
+func (m *Model) startTurn(text string, resume bool) tea.Cmd {
+	routingText := text
+	if resume {
+		routingText = m.sess.Task().Goal
+	}
+	decision, err := m.cfg.RouteProfile(routingText, m.manualProfile)
 	if err != nil {
 		m.addSystem(err.Error())
 		return nil
@@ -587,7 +596,12 @@ func (m *Model) submit(text string) tea.Cmd {
 		}
 	}
 	go func() {
-		err := runner.SendWithApproval(ctx, text, emit, confirm)
+		var err error
+		if resume {
+			err = runner.Continue(ctx, emit, confirm)
+		} else {
+			err = runner.SendWithApproval(ctx, text, emit, confirm)
+		}
 		m.send(turnDoneMsg{err: err})
 	}()
 	return m.spin.Tick
