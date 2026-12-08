@@ -52,6 +52,10 @@ func safeChildPath(path string) bool {
 // ExecuteChildRead is a deny-by-default tool boundary independent of model
 // behavior. It takes no approval callback and has no shell or write dispatch.
 func ExecuteChildRead(ctx context.Context, root string, call provider.ToolCall) string {
+	return (&Workspace{child: true}).executeChildRead(ctx, root, call)
+}
+
+func (w *Workspace) executeChildRead(ctx context.Context, root string, call provider.ToolCall) string {
 	switch call.Function.Name {
 	case "read_file", "search", "find_go_symbol":
 	default:
@@ -71,5 +75,5 @@ func ExecuteChildRead(ctx context.Context, root string, call provider.ToolCall) 
 	if err != nil || !safeChildPath(rel) {
 		return "Error: hidden read path"
 	}
-	return (&Workspace{child: true}).Execute(ctx, root, "plan", call, nil)
+	return w.Execute(ctx, root, "plan", call, nil)
 }

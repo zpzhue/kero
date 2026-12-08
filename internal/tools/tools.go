@@ -113,10 +113,11 @@ type arguments struct {
 
 // Workspace retains file snapshots for one session. Its zero value is ready to use.
 type Workspace struct {
-	mu        sync.Mutex
-	snapshots map[string]fileSnapshot
-	protected map[string]struct{}
-	child     bool
+	mu            sync.Mutex
+	snapshots     map[string]fileSnapshot
+	protected     map[string]struct{}
+	child         bool
+	allowedWrites map[string]struct{}
 }
 
 // ProtectPaths configures paths native editors must not overwrite.
@@ -282,11 +283,17 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		}
 		return search(ctx, fsroot, root, path, match, w != nil && w.child)
 	case "edit_file_batch":
+		if !w.writeAllowed(path) {
+			return "Error: path is not an existing authorized file"
+		}
 		if w.pathProtected(path) {
 			return "Error: existing workspace change is protected; work in a clean copy"
 		}
 		return w.editMany(ctx, fsroot, root, path, args.Path, mode, args.Edits, true, confirm)
 	case "edit_file":
+		if !w.writeAllowed(path) {
+			return "Error: path is not an existing authorized file"
+		}
 		if w.pathProtected(path) {
 			return "Error: existing workspace change is protected; work in a clean copy"
 		}

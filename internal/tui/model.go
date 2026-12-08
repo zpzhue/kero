@@ -522,7 +522,14 @@ func (m *Model) submit(text string) tea.Cmd {
 }
 
 func (m *Model) startTurn(text string, resume bool) tea.Cmd {
+	return m.startTurnKind(text, resume, nil)
+}
+
+func (m *Model) startTurnKind(text string, resume bool, delegation *agent.WriteDelegation) tea.Cmd {
 	routingText := text
+	if delegation != nil {
+		routingText = delegation.Goal
+	}
 	if resume {
 		routingText = m.sess.Task().Goal
 	}
@@ -609,7 +616,14 @@ func (m *Model) startTurn(text string, resume bool) tea.Cmd {
 	}
 	go func() {
 		var err error
-		if resume {
+		if delegation != nil {
+			var report string
+			report, err = runner.DelegateWrite(ctx, runner.Root, *delegation)
+			if report != "" {
+				m.send(noticeMsg(terminal.Safe(report)))
+				err = errors.Join(err, runner.RecordWriteReview(report))
+			}
+		} else if resume {
 			err = runner.Continue(ctx, emit, confirm)
 		} else {
 			err = runner.SendWithApproval(ctx, text, emit, confirm)

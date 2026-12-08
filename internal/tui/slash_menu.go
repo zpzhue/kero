@@ -28,6 +28,7 @@ var slashDescriptions = map[string]string{
 	"/sessions":        "choose another session for this workspace",
 	"/diff":            "show current Git changes without editing",
 	"/task":            "show saved task progress",
+	"/delegate-write":  "edit exact files in a separate worktree",
 	"/continue":        "resume an unfinished task",
 	"/status":          "session, workspace, model, and permission",
 }

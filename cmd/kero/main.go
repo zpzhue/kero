@@ -34,6 +34,16 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "delegate" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		root, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		return runDelegate(ctx, os.Args[2:], root, os.Stdout)
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "worktree" {
 		if len(os.Args) != 3 {
 			return errors.New("usage: kero worktree <new-path>")
@@ -434,7 +444,7 @@ func parseStartupOptions(args []string) (startupOptions, error) {
 	fs := pflag.NewFlagSet("kero", pflag.ContinueOnError)
 	fs.SetInterspersed(false)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: kero [options]\n       kero config [path]\n       kero doctor [options]\n       kero run [options] \"prompt\"\n\nOptions:")
+		fmt.Fprintln(fs.Output(), "Usage: kero [options]\n       kero config [path]\n       kero doctor [options]\n       kero run [options] \"prompt\"\n       kero delegate [options] \"task\"\n\nOptions:")
 		fs.PrintDefaults()
 	}
 	fs.VarP(sessionIDValue{target: &opts.resume}, "resume", "s", "Resume the specified session")

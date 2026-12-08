@@ -22,6 +22,7 @@ const helpText = "**Commands**\n\n" +
 	"- /help — show this help\n" +
 	"- /diff — view staged, unstaged, and untracked Git changes\n" +
 	"- /task — show the saved task plan and observed results\n" +
+	"- /delegate-write <new-worktree> <file[,file...]> -- <task> — isolated writing task, never merges\n" +
 	"- /continue — resume an unfinished task without replaying commands\n" +
 	"- /status — session, workspace, model, and permission status\n" +
 	"- /permission plan|ask — set this session’s permission when idle\n" +
@@ -68,6 +69,18 @@ func (m *Model) command(text string) tea.Cmd {
 		} else {
 			m.addSystem(terminal.Safe(agent.TaskSummary(task)))
 		}
+	case text == "/delegate-write" || strings.HasPrefix(text, "/delegate-write "):
+		args, goal, ok := strings.Cut(strings.TrimSpace(strings.TrimPrefix(text, "/delegate-write")), " -- ")
+		fields := strings.Fields(args)
+		if !ok || len(fields) != 2 || strings.TrimSpace(goal) == "" {
+			m.addSystem("Usage: /delegate-write <new-worktree> <file[,file...]> -- <task>")
+			return nil
+		}
+		if m.runner.Permission == "plan" {
+			m.addSystem("Writing delegation is disabled in Plan mode.")
+			return nil
+		}
+		return m.startTurnKind(text, false, &agent.WriteDelegation{Destination: fields[0], Files: strings.Split(fields[1], ","), Goal: goal})
 	case text == "/continue":
 		task := m.sess.Task()
 		if task.ID == "" || task.Status == "finished" {

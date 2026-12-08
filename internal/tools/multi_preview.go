@@ -44,6 +44,9 @@ func (w *Workspace) multiEdit(ctx context.Context, root string, files []fileEdit
 		return "Preview only. No files changed. Later edits must recheck the files.\n" + preview
 	}
 	for _, file := range plan {
+		if !w.writeAllowed(file.resolved) {
+			return "Error: path is not an existing authorized file"
+		}
 		if w.pathProtected(file.resolved) {
 			return fmt.Sprintf("Error: %q is protected by an existing workspace change", filepath.ToSlash(file.rel))
 		}

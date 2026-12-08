@@ -286,3 +286,22 @@ Set the profile base URL to `https://opencode.ai/inference/go/openai/v1`, the mo
 ### Read-only subagents
 
 In an active TUI task outside Plan, the main model can delegate a scoped code exploration or review using `delegate_readonly`. A child uses the current model and sees its specific question plus the local read-only tool results it requests. It cannot use the shell, write files, grant permissions, or delegate again. A task can start at most two children; cancelling the parent cancels its active child. Child tool paths are relative to the selected scope. At the read or request limit, the child gets a final tool-free turn to summarize observed evidence and identify unchecked items; over-budget reads do not run. The parent retains responsibility for validating child findings. Child IDs and outcomes are stored with the task. External MCP and custom project workflows are not enabled by this feature.
+
+
+### Explicit writing delegation
+
+In the TUI, use `/delegate-write ../kero-task internal/a.go,internal/b.go -- describe the task`.
+From the command line, use:
+
+```sh
+kero delegate --worktree ../kero-task --allow internal/a.go --allow internal/b.go "Describe the change"
+```
+
+Run from the Git repository root, outside Plan mode. The destination must be
+new and outside the repository. Only the exact existing tracked files you name
+can be edited; if a named file already has local changes, delegation stops
+rather than using a stale version. The worker cannot create files, execute
+commands, or delegate. It leaves the worktree and a review diff, including
+partial changes on interruption, without merging or running tests. Review the
+isolated diff and run tests before bringing any changes back. To remove the
+checkout after review, use the normal Git worktree cleanup workflow.
