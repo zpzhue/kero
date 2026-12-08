@@ -55,12 +55,14 @@ func Definitions() []provider.Tool {
 			"query":  str("Case-sensitive literal text or a Go regular expression."),
 			"regexp": map[string]any{"type": "boolean", "description": "Treat query as a Go regular expression. Defaults to false."},
 		}, "query"),
+		definition("find_go_symbol", "Find Go declarations, reference candidates, and related tests via the Go parser. Matches identifiers by spelling, not resolved type. No process runs. Use when tracing an interface or its callers; fall back to search for other languages.", map[string]any{"path": str("Workspace-relative path; defaults to root."), "symbol": str("Go identifier to find.")}, "symbol"),
 		definition("edit_file", "Replace one unique exact occurrence in a workspace file after reading it with read_file, or create a new file using empty old text.", map[string]any{"path": str("Workspace-relative file path."), "old": str("Exact existing text, or empty to create a new file."), "new": str("Replacement text.")}, "path", "old", "new"),
 		definition("edit_file_batch", "Apply several non-overlapping exact replacements to one existing file in a single write. Read the file first; all old strings match the original file.", map[string]any{
 			"path":  str("Workspace-relative file path."),
 			"edits": editItems,
 		}, "path", "edits"),
-		definition("preview_multi_file_edit", "Check and preview proposed exact replacements across existing files without writing. Read each file first. The result does not approve or apply any later edits.", map[string]any{
+		definition("multi_file_edit", "Check edits across previously read files. Preview by default; apply=true uses normal edit permissions and one approval in ask mode.", map[string]any{
+			"apply": map[string]any{"type": "boolean", "description": "Apply edits; defaults to false."},
 			"files": map[string]any{"type": "array", "minItems": 1, "maxItems": maxPreviewFiles, "items": map[string]any{
 				"type": "object", "properties": map[string]any{"path": str("Workspace-relative file path."), "edits": editItems},
 				"required": []string{"path", "edits"}, "additionalProperties": false,
@@ -87,7 +89,7 @@ func DefinitionsForMode(mode string) []provider.Tool {
 
 func planAllows(name string) bool {
 	switch name {
-	case "list_files", "read_file", "search":
+	case "list_files", "read_file", "search", "find_go_symbol":
 		return true
 	default:
 		return false
@@ -96,6 +98,7 @@ func planAllows(name string) bool {
 
 type arguments struct {
 	Path      string      `json:"path"`
+	Symbol    string      `json:"symbol"`
 	Query     string      `json:"query"`
 	Files     []fileEdits `json:"files"`
 	Edits     []textEdit  `json:"edits"`
@@ -105,6 +108,7 @@ type arguments struct {
 	StartLine *int        `json:"start_line"`
 	EndLine   *int        `json:"end_line"`
 	Regexp    bool        `json:"regexp"`
+	Apply     bool        `json:"apply"`
 }
 
 // Workspace retains file snapshots for one session. Its zero value is ready to use.
@@ -207,10 +211,10 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		}
 		return commandObserved(ctx, root, args.Command, output, outcome)
 	}
-	if name == "preview_multi_file_edit" {
-		return w.previewFiles(ctx, root, args.Files)
+	if name == "preview_multi_file_edit" || name == "multi_file_edit" {
+		return w.multiEdit(ctx, root, args.Files, name == "multi_file_edit" && args.Apply, mode, confirm)
 	}
-	if name != "list_files" && name != "read_file" && name != "search" && name != "edit_file" && name != "edit_file_batch" {
+	if name != "list_files" && name != "read_file" && name != "search" && name != "find_go_symbol" && name != "edit_file" && name != "edit_file_batch" {
 		return "Error: unknown tool: " + name
 	}
 	if (name == "read_file" || name == "edit_file" || name == "edit_file_batch") && args.Path == "" {
@@ -230,6 +234,8 @@ func (w *Workspace) execute(ctx context.Context, root, mode string, call provide
 		return list(fsroot, root, path)
 	case "read_file":
 		return w.read(fsroot, root, path, args.StartLine, args.EndLine)
+	case "find_go_symbol":
+		return goSymbols(ctx, fsroot, root, path, args.Symbol)
 	case "search":
 		if args.Query == "" {
 			return "Error: query is required"

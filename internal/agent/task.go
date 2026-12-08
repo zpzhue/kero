@@ -67,16 +67,28 @@ func updateTaskPlan(t *session.TaskState, input string) string {
 func actionFor(call provider.ToolCall) session.TaskAction {
 	name := call.Function.Name
 	switch name {
-	case "run_command", "edit_file", "edit_file_batch":
+	case "run_command", "edit_file", "edit_file_batch", "multi_file_edit":
 	default:
 		return session.TaskAction{}
 	}
 	var args struct {
 		Command string
 		Path    string
+		Apply   bool
+		Files   []struct{ Path string }
 	}
 	_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
 	target := args.Path
+	if name == "multi_file_edit" {
+		if !args.Apply {
+			return session.TaskAction{}
+		}
+		var paths []string
+		for _, f := range args.Files {
+			paths = append(paths, f.Path)
+		}
+		target = strings.Join(paths, ", ")
+	}
 	key := call.Function.Arguments
 	if name == "run_command" {
 		target, key = args.Command, args.Command
@@ -90,6 +102,9 @@ func actionOutcome(action session.TaskAction, result string, outcome tools.Comma
 	}
 	if strings.HasPrefix(result, "Edit applied.\n") {
 		return "applied"
+	}
+	if strings.Contains(result, "\nApplied: \"") {
+		return "partially applied"
 	}
 	// A failed write can be ambiguous; don't assume it had no effect.
 	return "not confirmed"

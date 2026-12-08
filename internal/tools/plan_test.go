@@ -38,7 +38,7 @@ func TestPlanModeBlocksWritesAndCommandsBeforeApproval(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(root, "note.txt")); err != nil || string(data) != "unchanged" {
 		t.Fatalf("file changed: %q, %v", data, err)
 	}
-	if got := DefinitionsForMode("plan"); len(got) != 3 {
+	if got := DefinitionsForMode("plan"); len(got) != 4 {
 		t.Fatalf("unexpected plan definitions: %+v", got)
 	} else {
 		for _, d := range got {

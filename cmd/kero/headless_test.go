@@ -45,7 +45,7 @@ func TestHeadlessJSONLStaysReadOnlyWithAutoConfig(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if len(req.Tools) != 3 {
+		if len(req.Tools) != 4 {
 			t.Errorf("expected read-only tools; got %+v", req.Tools)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

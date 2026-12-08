@@ -236,3 +236,9 @@ MIT. A `LICENSE` file has not yet been added to the repository.
 ### Recover an unfinished TUI task
 
 Use `/task` to see the saved goal, model-reported plan, and executor-observed changes and command outcomes. After canceling or reopening the session, `/continue` resumes the unfinished task. It does not dispatch historical calls and rejects identical recorded commands on the resumed turn. An unknown outcome requires inspection, not guessing. A normal new prompt starts a new task.
+
+### Go code navigation and related edits
+
+`find_go_symbol` uses the Go parser to report definitions and candidate references, including matches in tests. Candidates match by identifier spelling, not resolved type identity, and do not evaluate build tags. Use text search for other languages. Run normal project checks to validate related changes.
+
+`multi_file_edit` previews previously read files unless `apply: true` is requested. In ask mode, the normal approval panel presents the combined change once; Plan remains read-only. Files are rechecked after approval. Writes are atomic per file, not a cross-file transaction: if a later write fails, the result lists which files were applied.
