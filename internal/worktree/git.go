@@ -142,6 +142,10 @@ func Diff(ctx context.Context, root string) (string, error) {
 // CreateDetached creates an isolated checkout at HEAD. It never stages or
 // copies the caller's uncommitted changes. This is not an OS sandbox.
 func CreateDetached(ctx context.Context, root, path string) (string, error) {
+	return createDetached(ctx, root, path, "HEAD")
+}
+
+func createDetached(ctx context.Context, root, path, revision string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", errors.New("worktree path is required")
 	}
@@ -165,7 +169,7 @@ func CreateDetached(ctx context.Context, root, path string) (string, error) {
 	if rel, err := filepath.Rel(original, dest); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", errors.New("worktree destination must be outside the original checkout")
 	}
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull, "worktree", "add", "--detach", "--", dest, "HEAD")
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath="+os.DevNull, "worktree", "add", "--detach", "--", dest, revision)
 	cmd.Dir = root
 	out := cappedBuffer{limit: 8 << 10}
 	cmd.Stderr = &out
