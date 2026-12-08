@@ -135,3 +135,96 @@ func TestParentCancellationStopsChildRequest(t *testing.T) {
 		t.Fatalf("cancel not recorded: %+v", task.Children)
 	}
 }
+
+func TestChildGetsScopedPathsAndReservedSummaryRound(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("scoped evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		var req struct {
+			Messages []provider.Message
+			Tools    []provider.Tool
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		sys := req.Messages[0].Content
+		if !strings.Contains(sys, `"internal/sub"`) || !strings.Contains(sys, "scope prefix removed") {
+			t.Error("missing explicit scope-relative path instructions")
+		}
+		if n == childMaxRequests {
+			if len(req.Tools) != 0 || !strings.Contains(sys, "Finish now") || !strings.Contains(req.Messages[len(req.Messages)-1].Content, "scoped evidence") {
+				t.Error("last round must be tool-free and include observed evidence")
+			}
+			fmt.Fprint(w, encodeStop("note.txt:1 verified"))
+			return
+		}
+		if len(req.Tools) == 0 {
+			t.Error("tools unavailable before the summary round")
+		}
+		fmt.Fprint(w, encodeToolCalls(taskCall(fmt.Sprintf("read-%d", n), "read_file", `{"path":"note.txt"}`)))
+	}))
+	defer server.Close()
+	r := Runner{Client: provider.Client{BaseURL: server.URL, Model: "mock"}, Window: 32768}
+	got, err := r.childLoop(context.Background(), root, "review", "Read internal/sub/note.txt", "id", "internal/sub")
+	if err != nil || got != "note.txt:1 verified" || n != childMaxRequests {
+		t.Fatalf("summary round failed: %q (%v), requests=%d", got, err, n)
+	}
+}
+
+func TestChildOversizedBatchKeepsEvidenceWithoutExtraReads(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("observed evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		var req struct {
+			Messages []provider.Message
+			Tools    []provider.Tool
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			batch := make([]map[string]any, 0, childMaxTools+2)
+			for i := range childMaxTools + 2 {
+				c := taskCall(fmt.Sprintf("read-%d", i), "read_file", `{"path":"note.txt"}`)
+				c["index"] = i
+				batch = append(batch, c)
+			}
+			fmt.Fprint(w, encodeToolCalls(batch...))
+			return
+		}
+		observed, skipped := 0, 0
+		for _, m := range req.Messages {
+			if m.Role != "tool" {
+				continue
+			}
+			if strings.Contains(m.Content, "observed evidence") {
+				observed++
+			}
+			if strings.Contains(m.Content, "did not run") {
+				skipped++
+			}
+		}
+		if len(req.Tools) != 0 || observed != childMaxTools || skipped != 2 {
+			t.Errorf("budget summary received tools=%d observed=%d skipped=%d", len(req.Tools), observed, skipped)
+		}
+		fmt.Fprint(w, encodeStop("Observed the readable evidence; two reads were skipped."))
+	}))
+	defer server.Close()
+	r := Runner{Client: provider.Client{BaseURL: server.URL, Model: "mock"}, Window: 32768}
+	got, err := r.childLoop(context.Background(), root, "review", "Read note", "id", ".")
+	if err != nil || !strings.Contains(got, "skipped") || n != 2 {
+		t.Fatalf("could not summarize bounded batch: %q (%v), requests=%d", got, err, n)
+	}
+}

@@ -239,6 +239,17 @@ case results and metrics, not just the final test process status:
 go test ./internal/agent -run '^TestLiveCodingLoop$' -v -count=1
 ```
 
+For the opt-in multi-package scenario, use the same endpoint variables:
+
+```sh
+KERO_E2E_COMPLEX=1 go test ./internal/agent -run '^TestLiveComplexCodingLoop$' -v -count=1
+```
+
+It checks a single approved three-file edit, a read-only review returned to
+the parent, preservation of staged/unstaged/untracked files, and independent
+Go contract tests. `TestComplexCodingRegression` also covers the same harness
+offline and actively checks that a native edit to an existing dirty file is refused.
+
 If neither endpoint variable is present, live tests skip as **not tested**;
 a partial configuration fails. Use synthetic fixtures only. The harness
 allows edits only to selected source files and only the two fixed test
@@ -274,4 +285,4 @@ Set the profile base URL to `https://opencode.ai/inference/go/openai/v1`, the mo
 
 ### Read-only subagents
 
-In an active TUI task outside Plan, the main model can delegate a scoped code exploration or review using `delegate_readonly`. A child uses the current model and sees its specific question plus the local read-only tool results it requests. It cannot use the shell, write files, grant permissions, or delegate again. A task can start at most two children; cancelling the parent cancels its active child. The parent retains responsibility for validating child findings. Child IDs and outcomes are stored with the task. External MCP and custom project workflows are not enabled by this feature.
+In an active TUI task outside Plan, the main model can delegate a scoped code exploration or review using `delegate_readonly`. A child uses the current model and sees its specific question plus the local read-only tool results it requests. It cannot use the shell, write files, grant permissions, or delegate again. A task can start at most two children; cancelling the parent cancels its active child. Child tool paths are relative to the selected scope. At the read or request limit, the child gets a final tool-free turn to summarize observed evidence and identify unchecked items; over-budget reads do not run. The parent retains responsibility for validating child findings. Child IDs and outcomes are stored with the task. External MCP and custom project workflows are not enabled by this feature.
